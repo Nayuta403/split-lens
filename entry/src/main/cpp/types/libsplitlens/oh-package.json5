@@ -1,0 +1,6 @@
+{
+  "name": "libsplitlens.so",
+  "version": "1.0.0",
+  "description": "Split Lens native camera frame compositor",
+  "types": "./Index.d.ts"
+}

@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "双景相机"
+    },
+    {
+      "name": "camera_reason",
+      "value": "用于同时记录你与眼前的景物"
+    },
+    {
+      "name": "mic_reason",
+      "value": "用于录制视频中的声音"
+    }
+  ]
+}
