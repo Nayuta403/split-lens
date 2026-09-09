@@ -10,11 +10,17 @@ import { LibraryScreen } from '../views/LibraryScreen';
 struct Index {
   @Local vm: CameraViewModel = cameraViewModel;
   @Local library: LibraryViewModel = new LibraryViewModel(cameraViewModel.repository);
+  private initialized: boolean = false;
   private paths: NavPathStack = new NavPathStack();
 
   onPageShow(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    void this.vm.initialize(context);
+    if (!this.initialized) { this.initialized = true; void this.vm.initialize(context); }
+    else if (this.paths.size() === 0) { void this.vm.resume(); }
+  }
+  onBackPress(): boolean {
+    if (this.paths.size() === 0 && this.vm.menu !== '') { this.vm.menu = ''; return true; }
+    return false;
   }
   onPageHide(): void { void this.vm.suspend(); }
 
@@ -23,7 +29,7 @@ struct Index {
     if (name === 'library') { await this.library.reload(); }
     this.paths.pushPathByName(name, undefined);
   }
-  private returnToCamera(): void { this.paths.pop(); void this.vm.resume(); }
+  private returnToCamera(): void { this.paths.pop(); void this.vm.refreshLastThumbnail(); void this.vm.resume(); }
 
   @Builder
   destination(name: string) {

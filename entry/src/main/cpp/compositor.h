@@ -64,6 +64,8 @@ public:
     Result SnapshotPair();
     Result Status() const;
     Result InjectTestFrame(int source, std::vector<uint8_t> pixels, int width, int height);
+    Result BeginOffscreenTests();
+    Result TestNv12Output();
     Result Release();
 
 private:
@@ -90,6 +92,7 @@ private:
         EGLSurface surface = EGL_NO_SURFACE;
         int width = 0;
         int height = 0;
+        uint64_t usage = 0;
     };
 
     Compositor();
@@ -107,6 +110,7 @@ private:
     bool UpdateSources();
     void Draw(int width, int height, int source);
     void Render(bool newFrame);
+    void RecordNv12(int64_t timestamp);
     bool Fresh(const Source &source) const;
     Result CaptureCurrent(int source);
     void RememberError(const std::string &message);
@@ -125,6 +129,9 @@ private:
     Target recording_;
     GLuint program_ = 0;
     GLuint vertexBuffer_ = 0;
+    GLuint recordingTexture_ = 0;
+    GLuint recordingFramebuffer_ = 0;
+    std::vector<uint8_t> recordingReadback_;
     bool initialized_ = false;
     bool dirty_ = false;
     int width_ = 0;

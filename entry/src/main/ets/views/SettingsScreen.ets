@@ -12,7 +12,7 @@ export struct SettingsScreen {
   build() {
     Column() {
       Row() {
-        Button('‹').fontSize(32).width(42).height(46).backgroundColor(Color.Transparent).fontColor('#615B4F')
+        Button('‹').padding(0).fontSize(32).width(42).height(46).backgroundColor(Color.Transparent).fontColor('#615B4F')
           .accessibilityText('返回拍摄').id('settings_back').onClick(() => { this.back(); })
         Text('设置与预设').fontSize(20).fontWeight(FontWeight.Medium).layoutWeight(1)
       }.height(60).padding({ left: 6, right: 20 }).width('100%')

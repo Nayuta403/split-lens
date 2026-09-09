@@ -18,7 +18,12 @@ export interface CapabilityResult {
   frontRotation: number;
   backRotation: number;
   separateRecordingSupported: boolean;
+  mergedRecordingSupported: boolean;
   frameRate: number;
+  supportedQualities: number[];
+  mergedQualities: number[];
+  separateQualities: number[];
+  selectedQuality: number;
 }
 
 export interface RecordingOptions {
@@ -52,18 +57,16 @@ export interface RecordedFiles {
 class CameraChoice {
   device: camera.CameraDevice;
   preview: camera.Profile;
-  video?: camera.VideoProfile;
   videos: camera.VideoProfile[] = [];
   mode: camera.SceneMode;
   concurrentType: camera.CameraConcurrentType;
 
   constructor(device: camera.CameraDevice, preview: camera.Profile, mode: camera.SceneMode,
-    concurrentType: camera.CameraConcurrentType, video?: camera.VideoProfile) {
+    concurrentType: camera.CameraConcurrentType) {
     this.device = device;
     this.preview = preview;
     this.mode = mode;
     this.concurrentType = concurrentType;
-    this.video = video;
   }
 }
 
@@ -107,13 +110,15 @@ export class CameraService {
   private failure: string = '';
   private generation: number = 0;
   private sequence: number = 0;
+  private preferredQuality: number = 720;
   private queue: Promise<void> = Promise.resolve();
 
   private static unavailable(reason: string): CapabilityResult {
     return {
       available: false, reason: reason, sdkApiVersion: deviceInfo.sdkApiVersion,
       frontWidth: 0, frontHeight: 0, backWidth: 0, backHeight: 0,
-      frontRotation: 0, backRotation: 0, separateRecordingSupported: false, frameRate: 30
+      frontRotation: 0, backRotation: 0, separateRecordingSupported: false, frameRate: 30,
+      mergedRecordingSupported: false, supportedQualities: [], mergedQualities: [], separateQualities: [], selectedQuality: 0
     };
   }
 
@@ -123,18 +128,19 @@ export class CameraService {
     return result;
   }
 
-  probe(context: common.Context): Promise<CapabilityResult> {
+  probe(context: common.Context, preferredQuality: number = 720): Promise<CapabilityResult> {
     return this.serialize(async (): Promise<CapabilityResult> => {
       if (this.channels.length > 0) {
         return this.capability;
       }
-      return this.probeInternal(context);
+      return this.probeInternal(context, preferredQuality);
     });
   }
 
-  private probeInternal(context: common.Context): CapabilityResult {
+  private probeInternal(context: common.Context, preferredQuality: number): CapabilityResult {
     this.choices = [];
     this.manager = undefined;
+    this.preferredQuality = Number.isFinite(preferredQuality) ? Math.max(720, Math.min(2160, preferredQuality)) : 720;
     if (deviceInfo.sdkApiVersion < 18) {
       this.capability = CameraService.unavailable('当前系统不支持前后双摄同开，请升级系统后重试');
       return this.capability;
@@ -154,27 +160,63 @@ export class CameraService {
         throw new Error('当前设备没有可用的前后摄像头组合');
       }
       const infos: camera.CameraConcurrentInfo[] = manager.getCameraConcurrentInfos([front, back]);
-      let frontChoice: CameraChoice | undefined = undefined;
-      let backChoice: CameraChoice | undefined = undefined;
+      let frontInfo: camera.CameraConcurrentInfo | undefined = undefined;
+      let backInfo: camera.CameraConcurrentInfo | undefined = undefined;
       for (const info of infos) {
         if (info.device.cameraId === front.cameraId) {
-          frontChoice = this.chooseCamera(info);
+          frontInfo = info;
         } else if (info.device.cameraId === back.cameraId) {
-          backChoice = this.chooseCamera(info);
+          backInfo = info;
+        }
+      }
+      if (!frontInfo || !backInfo) {
+        throw new Error('当前设备不支持可用的前后双摄并发预览');
+      }
+      const qualities: number[] = [];
+      let frontChoice: CameraChoice | undefined = undefined;
+      let backChoice: CameraChoice | undefined = undefined;
+      let selectedQuality: number = 0;
+      for (const quality of [720, 1080, 2160]) {
+        const frontCandidate: CameraChoice | undefined = this.chooseCamera(frontInfo, quality);
+        const backCandidate: CameraChoice | undefined = this.chooseCamera(backInfo, quality);
+        if (!frontCandidate || !backCandidate) {
+          continue;
+        }
+        if (!this.supportsQuality(frontCandidate.preview, quality) || !this.supportsQuality(backCandidate.preview, quality)) {
+          continue;
+        }
+        qualities.push(quality);
+        if (quality <= this.preferredQuality) {
+          frontChoice = frontCandidate;
+          backChoice = backCandidate;
+          selectedQuality = quality;
         }
       }
       if (!frontChoice || !backChoice) {
-        throw new Error('当前设备不支持可用的前后双摄并发预览');
+        this.capability = CameraService.unavailable(qualities.length > 0 ?
+          '当前设备没有所选画质的双摄预览，请切换可用画质' : '当前设备没有可用画质的双摄并发预览');
+        this.capability.supportedQualities = qualities;
+        this.capability.mergedQualities = qualities;
+        return this.capability;
       }
       this.choices = [frontChoice, backChoice];
       this.manager = manager;
-      const fps: number = this.commonVideoFrameRate(frontChoice.video, backChoice.video);
+      const selectedFront: CameraChoice = frontChoice;
+      const selectedBack: CameraChoice = backChoice;
+      const separateQualities: number[] = [720, 1080, 2160].filter((quality: number): boolean =>
+        this.chooseVideoPair(selectedFront.videos, selectedBack.videos, quality).length === 2);
+      const videos: camera.VideoProfile[] = this.chooseVideoPair(frontChoice.videos, backChoice.videos,
+        separateQualities.includes(this.preferredQuality) ? this.preferredQuality : selectedQuality);
+      const fps: number = videos.length === 2 ? this.commonVideoFrameRate(videos[0], videos[1]) : 0;
       this.capability = {
         available: true, reason: '', sdkApiVersion: deviceInfo.sdkApiVersion,
         frontWidth: frontChoice.preview.size.width, frontHeight: frontChoice.preview.size.height,
         backWidth: backChoice.preview.size.width, backHeight: backChoice.preview.size.height,
         frontRotation: front.cameraOrientation, backRotation: back.cameraOrientation,
-        separateRecordingSupported: fps > 0, frameRate: fps > 0 ? fps : 30
+        separateRecordingSupported: separateQualities.includes(this.preferredQuality), frameRate: fps > 0 ? fps : 30,
+        mergedRecordingSupported: qualities.includes(this.preferredQuality),
+        supportedQualities: qualities, mergedQualities: qualities, separateQualities: separateQualities,
+        selectedQuality: selectedQuality
       };
     } catch (error) {
       const err: BusinessError = error as BusinessError;
@@ -184,80 +226,70 @@ export class CameraService {
     return this.capability;
   }
 
-  private usableProfile(profile: camera.Profile): boolean {
+  private shortEdge(profile: camera.Profile): number {
+    return Math.min(profile.size.width, profile.size.height);
+  }
+
+  private supportsQuality(profile: camera.Profile, quality: number): boolean {
+    return this.shortEdge(profile) >= quality && Math.max(profile.size.width, profile.size.height) >= quality * 16 / 9;
+  }
+
+  private usableProfile(profile: camera.Profile, quality: number = 2160): boolean {
     const width: number = profile.size.width;
     const height: number = profile.size.height;
-    return width > 0 && height > 0 && Math.max(width, height) <= 1920 && Math.min(width, height) <= 1080 &&
+    return width > 0 && height > 0 && Math.max(width, height) <= quality * 16 / 9 && this.shortEdge(profile) <= quality &&
       (profile.format === camera.CameraFormat.CAMERA_FORMAT_YUV_420_SP ||
         profile.format === camera.CameraFormat.CAMERA_FORMAT_RGBA_8888);
   }
 
-  private profileScore(profile: camera.Profile): number {
+  private profileScore(profile: camera.Profile, quality: number): number {
     const ratio: number = Math.max(profile.size.width, profile.size.height) /
       Math.min(profile.size.width, profile.size.height);
-    return Math.abs(ratio - 16 / 9) * 10000000 +
-      Math.abs(profile.size.width * profile.size.height - 1920 * 1080);
+    return (quality - this.shortEdge(profile)) * 100000000 + Math.abs(ratio - 16 / 9) * 1000000 +
+      Math.abs(profile.size.width * profile.size.height - quality * quality * 16 / 9);
   }
 
-  private choosePreview(profiles: camera.Profile[], video?: camera.VideoProfile): camera.Profile | undefined {
+  private choosePreview(profiles: camera.Profile[], quality: number): camera.Profile | undefined {
     let selected: camera.Profile | undefined = undefined;
     for (const profile of profiles) {
-      if (!this.usableProfile(profile)) {
+      if (!this.usableProfile(profile, quality)) {
         continue;
       }
-      if (video && Math.abs(profile.size.width / profile.size.height - video.size.width / video.size.height) > 0.01) {
-        continue;
-      }
-      if (!selected || this.profileScore(profile) < this.profileScore(selected)) {
+      if (!selected || this.profileScore(profile, quality) < this.profileScore(selected, quality)) {
         selected = profile;
       }
     }
     return selected;
   }
 
-  private chooseCamera(info: camera.CameraConcurrentInfo): CameraChoice | undefined {
-    let fallback: CameraChoice | undefined = undefined;
+  private chooseCamera(info: camera.CameraConcurrentInfo, quality: number): CameraChoice | undefined {
+    let selected: CameraChoice | undefined = undefined;
     for (let i: number = 0; i < Math.min(info.modes.length, info.outputCapabilities.length); i++) {
       const mode: camera.SceneMode = info.modes[i];
       if (mode !== camera.SceneMode.NORMAL_VIDEO && mode !== camera.SceneMode.NORMAL_PHOTO) {
         continue;
       }
       const output: camera.CameraOutputCapability = info.outputCapabilities[i];
-      const preview: camera.Profile | undefined = this.choosePreview(output.previewProfiles);
+      const preview: camera.Profile | undefined = this.choosePreview(output.previewProfiles, quality);
       if (!preview) {
         continue;
       }
-      if (!fallback || mode === camera.SceneMode.NORMAL_VIDEO) {
-        fallback = new CameraChoice(info.device, preview, mode, info.type);
-      }
-      if (mode !== camera.SceneMode.NORMAL_VIDEO) {
-        continue;
-      }
-      let selectedVideo: camera.VideoProfile | undefined = undefined;
-      let selectedPreview: camera.Profile | undefined = undefined;
-      for (const video of output.videoProfiles) {
-        if (!this.usableProfile(video) || video.frameRateRange.min <= 0 || video.frameRateRange.min > 30 ||
-          video.frameRateRange.max < video.frameRateRange.min) {
-          continue;
-        }
-        const matched: camera.Profile | undefined = this.choosePreview(output.previewProfiles, video);
-        if (matched && (!selectedVideo || this.profileScore(video) < this.profileScore(selectedVideo))) {
-          selectedVideo = video;
-          selectedPreview = matched;
-        }
-      }
-      if (selectedVideo && selectedPreview) {
-        const choice: CameraChoice = new CameraChoice(info.device, selectedPreview, mode, info.type, selectedVideo);
-        const selectedRatio: number = selectedVideo.size.width / selectedVideo.size.height;
+      const choice: CameraChoice = new CameraChoice(info.device, preview, mode, info.type);
+      if (mode === camera.SceneMode.NORMAL_VIDEO) {
+        const selectedRatio: number = preview.size.width / preview.size.height;
         choice.videos = output.videoProfiles.filter((profile: camera.VideoProfile): boolean => {
           return this.usableProfile(profile) && profile.frameRateRange.min > 0 &&
             profile.frameRateRange.min <= 30 && profile.frameRateRange.max >= profile.frameRateRange.min &&
             Math.abs(profile.size.width / profile.size.height - selectedRatio) < 0.01;
         });
-        return choice;
+      }
+      const score: number = this.profileScore(preview, quality);
+      if (!selected || score < this.profileScore(selected.preview, quality) ||
+        (score === this.profileScore(selected.preview, quality) && choice.videos.length > selected.videos.length)) {
+        selected = choice;
       }
     }
-    return fallback;
+    return selected;
   }
 
   private commonVideoFrameRate(front?: camera.VideoProfile, back?: camera.VideoProfile): number {
@@ -273,16 +305,20 @@ export class CameraService {
     if (this.channels.length !== 2) {
       return [];
     }
-    const frontProfiles: camera.VideoProfile[] = this.channels[0].choice.videos;
-    const backProfiles: camera.VideoProfile[] = this.channels[1].choice.videos;
+    return this.chooseVideoPair(this.channels[0].choice.videos, this.channels[1].choice.videos, shortEdge);
+  }
+
+  private chooseVideoPair(frontProfiles: camera.VideoProfile[], backProfiles: camera.VideoProfile[],
+    shortEdge: number): camera.VideoProfile[] {
     let selected: camera.VideoProfile[] = [];
     let bestPixels: number = 0;
     for (const front of frontProfiles) {
-      if (Math.min(front.size.width, front.size.height) > shortEdge) {
+      if (!this.usableProfile(front, shortEdge) || !this.supportsQuality(front, shortEdge)) {
         continue;
       }
       for (const back of backProfiles) {
-        if (Math.min(back.size.width, back.size.height) > shortEdge || this.commonVideoFrameRate(front, back) <= 0) {
+        if (!this.usableProfile(back, shortEdge) || !this.supportsQuality(back, shortEdge) ||
+          this.commonVideoFrameRate(front, back) <= 0) {
           continue;
         }
         const pixels: number = front.size.width * front.size.height + back.size.width * back.size.height;
@@ -295,10 +331,10 @@ export class CameraService {
     return selected;
   }
 
-  open(context: common.Context, frontSurface: string, backSurface: string): Promise<void> {
+  open(context: common.Context, frontSurface: string, backSurface: string, preferredQuality?: number): Promise<void> {
     return this.serialize(async (): Promise<void> => {
       await this.releaseInternal();
-      const capability: CapabilityResult = this.probeInternal(context);
+      const capability: CapabilityResult = this.probeInternal(context, preferredQuality ?? this.preferredQuality);
       if (!capability.available || !this.manager) {
         throw new Error(capability.reason);
       }
@@ -366,7 +402,7 @@ export class CameraService {
       if (!canIUse('SystemCapability.Multimedia.Media.AVRecorder')) {
         throw new Error('当前设备不支持视频录制');
       }
-      if (options.mode === 'separate' && !this.capability.separateRecordingSupported) {
+      if (options.mode === 'separate' && this.capability.separateQualities.length === 0) {
         throw new Error('当前设备不支持双路分轨录像，可尝试合并保存');
       }
       let frameRate: number = options.mode === 'separate' ? this.capability.frameRate :
@@ -374,8 +410,16 @@ export class CameraService {
       const width: number = Math.floor(options.width / 2) * 2;
       const height: number = Math.floor(options.height / 2) * 2;
       if (!Number.isFinite(width) || !Number.isFinite(height) || !Number.isFinite(frameRate) ||
-        width < 2 || height < 2 || width > 1920 || height > 1920 || width * height > 1920 * 1080) {
-        throw new Error('当前录制尺寸不可用，请选择 1080p 或 720p');
+        width < 2 || height < 2 || width > 3840 || height > 3840 || width * height > 3840 * 2160) {
+        throw new Error('当前录制尺寸不可用，请选择设备支持的画质');
+      }
+      const outputQuality: number = Math.min(width, height);
+      const selectedQualities: number[] = options.mode === 'merged' ?
+        this.capability.mergedQualities : this.capability.separateQualities;
+      if (!selectedQualities.includes(outputQuality) || (options.mode === 'merged' &&
+        (this.capability.selectedQuality < outputQuality ||
+          this.channels.some((channel: CameraChannel): boolean => !this.supportsQuality(channel.choice.preview, outputQuality))))) {
+        throw new Error('当前双摄输入不支持此输出画质，请重新选择设备支持的画质');
       }
       const stamp: string = `${Date.now()}_${this.sequence++}`;
       const audioNote: string = !options.audioEnabled ? '未启用麦克风，视频无声' :
@@ -442,7 +486,7 @@ export class CameraService {
       fileFormat: media.ContainerFormatType.CFT_MPEG_4,
       videoCodec: media.CodecMimeType.VIDEO_AVC,
       videoFrameWidth: width, videoFrameHeight: height, videoFrameRate: frameRate,
-      videoBitrate: Math.max(2000000, Math.min(12000000, Math.floor(width * height * frameRate * 0.15)))
+      videoBitrate: Math.max(2000000, Math.min(40000000, Math.floor(width * height * frameRate * 0.15)))
     };
     const config: media.AVRecorderConfig = {
       // Raw Surface buffers; SURFACE_ES is reserved for already encoded elementary streams.

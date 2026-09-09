@@ -54,6 +54,11 @@ export const getStatus: () => Promise<CompositorStatus>;
 export const release: () => Promise<void>;
 /** Explicit test-only injection. Marks status.testFrames; never called by production camera UI. */
 export const injectTestFrame: (source: number, rgba: ArrayBuffer, width: number, height: number) => Promise<void>;
+/** Debug-only GPU diagnostics. Resets an offscreen session, runs 19 synthetic-input checks, releases it.
+ * Rejects production preview/recording sessions; callers must additionally guard with app.DEBUG.
+ * Returns a JSON report; no result proves physical camera support.
+ */
+export const runGpuTests: () => Promise<string>;
 
 export interface NativeCompositor {
   initialize(previewSurfaceId: string, width: number, height: number): Promise<CameraSurfaces>;
@@ -69,6 +74,7 @@ export interface NativeCompositor {
   getStatus(): Promise<CompositorStatus>;
   release(): Promise<void>;
   injectTestFrame(source: number, rgba: ArrayBuffer, width: number, height: number): Promise<void>;
+  runGpuTests(): Promise<string>;
 }
 declare const compositor: NativeCompositor;
 export default compositor;

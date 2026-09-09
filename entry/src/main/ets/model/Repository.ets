@@ -84,7 +84,7 @@ export class Repository {
   }
 
   async addWork(kind: string, mode: string, paths: string[], width: number, height: number,
-    duration: number, note: string): Promise<WorkRecord> {
+    duration: number, note: string, dimensions: number[][] = []): Promise<WorkRecord> {
     if (paths.length === 0) { throw new Error('没有可保存的作品'); }
     const record = new WorkRecord();
     record.id = Date.now().toString() + '-' + Math.floor(Math.random() * 100000).toString();
@@ -95,6 +95,7 @@ export class Repository {
     record.height = height;
     record.duration = duration;
     record.note = note;
+    record.dimensions = dimensions.length > 0 ? dimensions : paths.map(() => [width, height]);
     try {
       for (let i = 0; i < paths.length; i++) {
         const stat = await fileIo.stat(paths[i]);

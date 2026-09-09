@@ -13,3 +13,5 @@
 /artifacts/
 /.codex/
 **/oh_modules/
+
+**/__pycache__/

@@ -1,4 +1,5 @@
 #include "compositor.h"
+#include "tests/gpu_test_runner.h"
 #include <napi/native_api.h>
 #include <cmath>
 #include <cstring>
@@ -145,12 +146,17 @@ struct AsyncOperation {
     Result result;
     ReturnType type = ReturnType::NOTHING;
     std::string error;
+    bool gpuTests = false;
+    std::string testReport;
 };
 
 void Execute(napi_env, void *data)
 {
     auto *operation = static_cast<AsyncOperation *>(data);
-    try { operation->result = operation->future.get(); }
+    try {
+        if (operation->gpuTests) operation->testReport = splitlens::RunGpuTests();
+        else operation->result = operation->future.get();
+    }
     catch (const std::exception &error) { operation->error = error.what(); }
     catch (...) { operation->error = "Unknown compositor worker failure"; }
 }
@@ -161,7 +167,8 @@ void Complete(napi_env env, napi_status status, void *data)
     if (status != napi_ok && operation->error.empty()) operation->error = "Native compositor operation was cancelled";
     if (operation->error.empty()) {
         try {
-            napi_value result = Convert(env, operation->result, operation->type);
+            napi_value result = operation->gpuTests ? String(env, operation->testReport) :
+                Convert(env, operation->result, operation->type);
             napi_resolve_deferred(env, operation->deferred, result);
         } catch (const std::exception &error) {
             operation->error = error.what();
@@ -343,6 +350,30 @@ napi_value InjectTestFrame(napi_env env, napi_callback_info info)
         }, ReturnType::NOTHING);
     });
 }
+// This runner waits for compositor jobs, so it must execute on libuv rather than the EGL worker.
+napi_value RunGpuTests(napi_env env, napi_callback_info)
+{
+    return Guard(env, [&]() -> napi_value {
+#ifdef NDEBUG
+        throw std::runtime_error("GPU diagnostics are only available in a debug build");
+#else
+        auto operation = std::make_unique<AsyncOperation>();
+        operation->gpuTests = true;
+        napi_value promise = nullptr;
+        NapiCheck(napi_create_promise(env, &operation->deferred, &promise), "Cannot create GPU test promise");
+        napi_value name = String(env, "SplitLensGpuTests");
+        NapiCheck(napi_create_async_work(env, nullptr, name, Execute, Complete, operation.get(), &operation->work),
+            "Cannot create GPU test worker");
+        napi_status status = napi_queue_async_work(env, operation->work);
+        if (status != napi_ok) {
+            napi_delete_async_work(env, operation->work);
+            throw std::runtime_error("Cannot queue GPU diagnostics");
+        }
+        operation.release();
+        return promise;
+#endif
+    });
+}
 } // namespace
 
 EXTERN_C_START
@@ -360,7 +391,8 @@ static napi_value Init(napi_env env, napi_value exports)
         {"snapshotPair", nullptr, SnapshotPair, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getStatus", nullptr, GetStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"release", nullptr, Release, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"injectTestFrame", nullptr, InjectTestFrame, nullptr, nullptr, nullptr, napi_default, nullptr}
+        {"injectTestFrame", nullptr, InjectTestFrame, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"runGpuTests", nullptr, RunGpuTests, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
     napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties);
     return exports;

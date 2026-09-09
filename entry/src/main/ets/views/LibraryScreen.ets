@@ -73,7 +73,7 @@ export struct LibraryScreen {
             }
           }
         }.width('100%').layoutWeight(1).backgroundColor('#23231F').borderRadius(18).clip(true)
-        Text(this.vm.selected.description).fontSize(12).fontColor('#8C836E')
+        Text(this.vm.selected.descriptions[this.vm.sourceIndex] || this.vm.selected.description).fontSize(12).fontColor('#8C836E')
         Text(this.vm.selected.note).fontSize(11).fontColor('#9E9684').textAlign(TextAlign.Center)
         Row({ space: 12 }) {
           Button('保存到系统相册').fontSize(14).backgroundColor('#F0D57B').fontColor('#574725').layoutWeight(1).height(44)
@@ -88,7 +88,7 @@ export struct LibraryScreen {
   build() {
     Column() {
       Row() {
-        Button('‹').fontSize(32).width(42).height(46).fontColor('#615B4F').backgroundColor(Color.Transparent)
+        Button('‹').padding(0).fontSize(32).width(42).height(46).fontColor('#615B4F').backgroundColor(Color.Transparent)
           .id('library_back').accessibilityText('返回').onClick(() => { this.goBack(); })
         Text(this.vm.selected ? this.vm.selected.title : '我的作品').fontSize(20).fontWeight(FontWeight.Medium).layoutWeight(1)
         if (!this.vm.selected) { Text(this.vm.works.length.toString() + ' 组').fontSize(12).fontColor('#A89B80').margin({ right: 20 }) }

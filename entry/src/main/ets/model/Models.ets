@@ -1,5 +1,7 @@
 export class CameraSettings {
   layout: number = 0;
+  swapped: boolean = false;
+  zoom: number = 1;
   ratio: number = 0.5;
   aspect: string = '9:16';
   saveMode: string = 'merged';
@@ -30,10 +32,13 @@ export class WorkRecord {
   height: number = 0;
   duration: number = 0;
   note: string = '';
+  dimensions: number[][] = [];
 }
 
 export function normalizeSettings(value: CameraSettings): CameraSettings {
   const result = new CameraSettings();
+  result.swapped = value.swapped === true;
+  result.zoom = Number.isFinite(value.zoom) ? Math.max(0.5, Math.min(20, value.zoom)) : 1;
   result.layout = Number.isFinite(value.layout) ? Math.max(0, Math.min(5, Math.round(value.layout))) : 0;
   result.ratio = Number.isFinite(value.ratio) ? Math.max(0.2, Math.min(0.8, value.ratio)) : 0.5;
   result.aspect = ['9:16', '3:4', '1:1', '16:9'].includes(value.aspect) ? value.aspect : '9:16';
@@ -45,7 +50,7 @@ export function normalizeSettings(value: CameraSettings): CameraSettings {
   result.pipX = Number.isFinite(value.pipX) ? Math.max(0, Math.min(0.75, value.pipX)) : 0.60;
   result.pipY = Number.isFinite(value.pipY) ? Math.max(0, Math.min(0.75, value.pipY)) : 0.07;
   result.pipSize = Number.isFinite(value.pipSize) ? Math.max(0.2, Math.min(0.55, value.pipSize)) : 0.32;
-  result.quality = value.quality === 1080 ? 1080 : 720;
+  result.quality = [720, 1080, 2160].includes(value.quality) ? value.quality : 720;
   return result;
 }
 

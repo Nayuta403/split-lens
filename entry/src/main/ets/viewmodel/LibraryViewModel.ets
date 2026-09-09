@@ -12,6 +12,7 @@ export class WorkViewModel {
   @Trace sources: string[] = [];
   @Trace description: string = '';
   @Trace note: string = '';
+  @Trace descriptions: string[] = [];
   constructor(record: WorkRecord) {
     this.id = record.id; this.kind = record.kind;
     this.title = (record.kind === 'photo' ? '照片' : '视频') + (record.mode === 'separate' ? ' · 分轨' : ' · 合并');
@@ -21,6 +22,7 @@ export class WorkViewModel {
     this.description = record.width.toString() + ' × ' + record.height.toString() +
       (record.kind === 'video' ? ' · ' + Math.round(record.duration).toString() + ' 秒' : '');
     this.note = record.note;
+    this.descriptions = (record.dimensions && record.dimensions.length > 0 ? record.dimensions : [[record.width, record.height]]).map((size: number[]) => size[0].toString() + ' × ' + size[1].toString());
   }
 }
 

@@ -15,3 +15,11 @@ root拥有入口/VM/存储/UI/构建与测试。camera_feasibility只写CameraSe
 2026-09-10：原生相机服务、EGL合成器、V2页面/状态、本地作品与预设、系统保存入口已接入。`artifacts/build-implementation.log` 构建通过；`artifacts/verification/lint-20260909T163942Z-b7xref61/verification.json` 报告errors=0/warnings=0，不代表扫描覆盖率。支持分辨率暂按当前并发预览能力开放，合成编码与真实双摄待设备检验。
 
 参考素材仅本地分析；App图标为本项目新建SVG，未复用原品牌图形。C++离屏测试代码不属于实拍验证。
+
+## 媒体与交互修复节点
+
+- 当前实现显式NV12原始Surface输出，拒绝无真实帧/陈旧帧，并验证每个录制文件的真实视频元数据和首帧可解码性。4K分别判断预览合成与分轨能力。
+- Ability内GPU验证18项通过；NV12分配在当前模拟器被allocator拒绝(format 24)，编码器枚举缺少H.264。两项为本次设备限制，见`artifacts/verification/media-final/`。CPU转换237项ASan/UBSan通过，独立JPEG与作品索引读写/删除通过。
+- 首轮UI走查发现顶部画幅文案未刷新，保留`artifacts/device-qa/20260910-main/`失败证据。已将动态状态直接绑定并拆分LayoutIcon组件，复核1:1→9:16文字及容器同步变化。
+- 其他修复：生命周期关闭期间回前台恢复、预设增删串行化、预设记录交换与焦段、删除后首页缩略图刷新、系统返回优先关闭菜单、小图标使用本项目SVG。
+- 2026-09-10当前构建`artifacts/build-ui-fixed-2.log`通过，lint证据`lint-20260909T170117Z-ce3ynjwi`为0错误；继续最终UI录屏走查。调试SelfTestAbility仅用于隔离自检，最终交付恢复不可由外部启动。

@@ -5,7 +5,6 @@ export struct CameraScreen {
   @Param vm: CameraViewModel = cameraViewModel;
   @Event openLibrary: () => void = () => {};
   @Event openSettings: () => void = () => {};
-  @Local menu: string = '';
   @Local areaWidth: number = 360;
   @Local areaHeight: number = 550;
   private controller: XComponentController = new XComponentController();
@@ -20,25 +19,18 @@ export struct CameraScreen {
   ToolbarButton(label: string, id: string, panel: string) {
     Button() {
       Row({ space: 3 }) {
-        Text(label).fontSize(14).fontWeight(FontWeight.Medium).fontColor(panel === 'layout' ? '#A77C16' : '#54534E')
+        if (panel === 'layout') { LayoutIcon({ mode: this.vm.layout, iconSize: 18 }) }
+        else { Text(panel === 'aspect' ? this.vm.aspect : panel === 'save' ? (this.vm.saveMode === 'merged' ? '合并' : '分轨') : (this.vm.quality === 2160 ? '4K' : this.vm.quality === 1080 ? 'HD' : '720P')).fontSize(14).fontWeight(FontWeight.Medium).fontColor('#54534E') }
         Text('⌄').fontSize(12).fontColor('#9C9A91')
       }
     }.type(ButtonType.Normal).backgroundColor(Color.Transparent).height(42).layoutWeight(1)
-      .id(id).accessibilityText(label).onClick(() => { this.menu = this.menu === panel ? '' : panel; })
+      .id(id).accessibilityText(label).onClick(() => { this.vm.menu = this.vm.menu === panel ? '' : panel; })
       .enabled(!this.vm.busy && (!this.vm.recording || panel === 'layout'))
   }
 
   @Builder
   LayoutSymbol(mode: number, size: number) {
-    Stack() {
-      Rect().width(size).height(size * 1.12).radius(5).fill('#F5E9C3').stroke('#A28E58').strokeWidth(1)
-      if (mode === 0) { Line().startPoint([0, size * 0.56]).endPoint([size, size * 0.56]).stroke('#A28E58').strokeWidth(1.5) }
-      else if (mode === 1) { Line().startPoint([size * 0.5, 0]).endPoint([size * 0.5, size * 1.12]).stroke('#A28E58').strokeWidth(1.5) }
-      else if (mode === 4) { Line().startPoint([0, 0]).endPoint([size, size * 1.12]).stroke('#A28E58').strokeWidth(1.5) }
-      else if (mode === 5) { Line().startPoint([size, 0]).endPoint([0, size * 1.12]).stroke('#A28E58').strokeWidth(1.5) }
-      else if (mode === 3) { Circle().width(size * 0.42).height(size * 0.42).fill('#FFFDF7').stroke('#A28E58').strokeWidth(1).position({ x: size * 0.48, y: size * 0.1 }) }
-      else { Rect().width(size * 0.40).height(size * 0.50).radius(3).fill('#FFFDF7').stroke('#A28E58').strokeWidth(1).position({ x: size * 0.48, y: size * 0.1 }) }
-    }.width(size).height(size * 1.12)
+    LayoutIcon({ mode: mode, iconSize: size })
   }
 
   @Builder
@@ -46,7 +38,7 @@ export struct CameraScreen {
     Column({ space: 16 }) {
       Stack() {
         Circle().width(76).height(76).fill('#EBE7DB')
-        this.LayoutSymbol(this.vm.layout, 29)
+        LayoutIcon({ mode: this.vm.layout, iconSize: 29 })
       }
       Text(this.vm.state === 'starting' ? '正在连接相机' : '双摄暂不可用')
         .fontSize(20).fontWeight(FontWeight.Medium).fontColor('#45443D').id('availability_title')
@@ -60,7 +52,7 @@ export struct CameraScreen {
           })
         Text('可继续查看构图、预设与已有作品').fontSize(11).fontColor('#A19D90')
       } else { LoadingProgress().width(28).height(28).color('#AF984C') }
-    }.width('86%').padding(20).id('unavailable_panel')
+    }.width('100%').height('100%').padding(25).backgroundColor('#F1EEE5').justifyContent(FlexAlign.Center).id('unavailable_panel')
   }
 
   @Builder
@@ -122,21 +114,21 @@ export struct CameraScreen {
         if (selected) { Text('✓').fontSize(18).fontColor('#A77C16') }
       }.width('100%').padding(14)
     }.backgroundColor(selected ? '#FBF2D5' : Color.Transparent).borderRadius(12).width('100%')
-      .id(id).onClick(() => { action(); this.menu = ''; })
+      .id(id).onClick(() => { action(); this.vm.menu = ''; })
   }
 
   @Builder
   MenuPanel() {
     Stack({ alignContent: Alignment.Top }) {
-      Column().width('100%').height('100%').backgroundColor('#26000000').onClick(() => { this.menu = ''; })
+      Column().width('100%').height('100%').backgroundColor('#26000000').onClick(() => { this.vm.menu = ''; })
       Column({ space: 4 }) {
         Row() {
-          Text(this.menu === 'layout' ? '构图方式' : this.menu === 'save' ? '保存方式' : this.menu === 'aspect' ? '画面比例' : '画质')
+          Text(this.vm.menu === 'layout' ? '构图方式' : this.vm.menu === 'save' ? '保存方式' : this.vm.menu === 'aspect' ? '画面比例' : '画质')
             .fontSize(17).fontWeight(FontWeight.Medium).layoutWeight(1)
-          Button('×').fontSize(25).width(32).height(32).backgroundColor(Color.Transparent).fontColor('#888579')
-            .id('close_menu').accessibilityText('关闭菜单').onClick(() => { this.menu = ''; })
+          Button('×').padding(0).fontSize(25).width(32).height(32).backgroundColor(Color.Transparent).fontColor('#888579')
+            .id('close_menu').accessibilityText('关闭菜单').onClick(() => { this.vm.menu = ''; })
         }.padding(12)
-        if (this.menu === 'layout') {
+        if (this.vm.menu === 'layout') {
           ForEach([0, 1, 4, 5, 2, 3], (mode: number) => {
             Button() {
               Row({ space: 14 }) {
@@ -147,13 +139,13 @@ export struct CameraScreen {
               }.height(49).padding({ left: 14, right: 14 })
             }.width('100%').type(ButtonType.Normal).borderRadius(11)
               .backgroundColor(mode === this.vm.layout ? '#FBF2D5' : Color.Transparent)
-              .id('layout_' + mode.toString()).onClick(() => { this.vm.setLayout(mode); this.menu = ''; })
+              .id('layout_' + mode.toString()).onClick(() => { this.vm.setLayout(mode); this.vm.menu = ''; })
           }, (mode: number) => mode.toString())
-        } else if (this.menu === 'save') {
+        } else if (this.vm.menu === 'save') {
           this.Option('合并保存', '所见即所得 · 一个完整画面', this.vm.saveMode === 'merged', () => { this.vm.changeSaveMode('merged'); }, 'save_merged')
           this.Option('分轨保存', '前后各一个文件 · 保留原始构图', this.vm.saveMode === 'separate', () => { this.vm.changeSaveMode('separate'); }, 'save_separate')
           Text('分轨视频仅前摄文件包含录音').fontSize(11).fontColor('#8E8979').padding(12)
-        } else if (this.menu === 'aspect') {
+        } else if (this.vm.menu === 'aspect') {
           ForEach(['9:16', '3:4', '1:1', '16:9'], (aspect: string) => {
             this.Option(aspect, '', this.vm.aspect === aspect, () => { void this.vm.changeAspect(aspect); }, 'aspect_' + aspect.replace(':', '_'))
           }, (aspect: string) => aspect)
@@ -161,6 +153,8 @@ export struct CameraScreen {
           this.Option('720P', '适合日常记录', this.vm.quality === 720, () => { void this.vm.changeQuality(720); }, 'quality_720')
           this.Option('HD · 1080P', this.vm.canHD ? '当前双摄组合支持' : '当前双摄组合不可用', this.vm.quality === 1080,
             () => { void this.vm.changeQuality(1080); }, 'quality_1080')
+          this.Option('4K · 2160P', this.vm.can4K ? '当前双摄组合支持' : '当前双摄组合不可用', this.vm.quality === 2160,
+            () => { void this.vm.changeQuality(2160); }, 'quality_2160')
           Text('画质由系统开放的双摄能力决定').fontSize(11).fontColor('#8E8979').padding(12)
         }
       }.padding(8).width('90%').constraintSize({ maxWidth: 420 }).backgroundColor('#FFFDF7').borderRadius(22)
@@ -172,7 +166,7 @@ export struct CameraScreen {
     Stack() {
       Column() {
         Row() {
-          this.ToolbarButton(this.vm.quality === 1080 ? 'HD' : '720P', 'quality_menu', 'quality')
+          this.ToolbarButton(this.vm.quality === 2160 ? '4K' : this.vm.quality === 1080 ? 'HD' : '720P', 'quality_menu', 'quality')
           this.ToolbarButton(this.vm.aspect, 'aspect_menu', 'aspect')
           this.ToolbarButton('构图', 'layout_menu', 'layout')
           this.ToolbarButton(this.vm.saveMode === 'merged' ? '合并' : '分轨', 'save_menu', 'save')
@@ -189,7 +183,7 @@ export struct CameraScreen {
         Row() {
           Button() {
             if (this.vm.lastThumbnail) { Image('file://' + this.vm.lastThumbnail).width(44).height(44).objectFit(ImageFit.Cover).borderRadius(12) }
-            else { Text('▧').fontSize(29).fontColor('#8F8A7F') }
+            else { Image($r('app.media.icon_library')).width(26).height(26) }
           }.width(54).height(54).backgroundColor('#EEEAE0').borderRadius(14).id('open_library').accessibilityText('查看作品')
             .enabled(!this.vm.busy && !this.vm.recording).onClick(() => { this.openLibrary(); })
           Blank()
@@ -202,19 +196,28 @@ export struct CameraScreen {
           }.width(86).height(86).backgroundColor(Color.Transparent).id('shutter').accessibilityText(this.vm.recording ? '停止录像' : this.vm.photoMode ? '拍照' : '开始录像')
             .enabled(this.vm.available && !this.vm.busy).opacity(this.vm.available ? 1 : 0.42).onClick(() => { void this.vm.shutter(); })
           Blank()
-          Button('⚙').fontSize(27).fontColor('#8F8A7F').width(54).height(54).backgroundColor(Color.Transparent)
+          Button() { Image($r('app.media.icon_settings')).width(25).height(25) }.width(54).height(54).backgroundColor(Color.Transparent)
             .id('open_settings').accessibilityText('设置与预设').enabled(!this.vm.busy && !this.vm.recording).onClick(() => { this.openSettings(); })
         }.padding({ left: 32, right: 32 }).height(90).width('100%')
         Row({ space: 26 }) {
           Button('照片').fontSize(14).fontColor(this.vm.photoMode ? '#393223' : '#929083')
             .backgroundColor(this.vm.photoMode ? '#F3D46A' : Color.Transparent).padding({ left: 20, right: 20 }).height(33)
-            .enabled(!this.vm.recording && !this.vm.busy).id('mode_photo').onClick(() => { this.vm.photoMode = true; })
+            .enabled(!this.vm.recording && !this.vm.busy).id('mode_photo').onClick(() => { this.vm.setPhotoMode(true); })
           Button('视频').fontSize(14).fontColor(!this.vm.photoMode ? '#393223' : '#929083')
             .backgroundColor(!this.vm.photoMode ? '#F3D46A' : Color.Transparent).padding({ left: 20, right: 20 }).height(33)
-            .enabled(!this.vm.recording && !this.vm.busy).id('mode_video').onClick(() => { this.vm.photoMode = false; })
+            .enabled(!this.vm.recording && !this.vm.busy).id('mode_video').onClick(() => { this.vm.setPhotoMode(false); })
         }.height(49).padding({ bottom: 12 })
       }.width('100%').height('100%').constraintSize({ maxWidth: 720 }).backgroundColor('#FAF8F1')
-      if (this.menu !== '') { this.MenuPanel() }
+      if (this.vm.menu !== '') { this.MenuPanel() }
     }.width('100%').height('100%').backgroundColor('#FAF8F1')
+  }
+}
+
+@ComponentV2
+struct LayoutIcon {
+  @Param mode: number = 0;
+  @Param iconSize: number = 24;
+  build() {
+    Image(this.mode === 0 ? $r('app.media.layout_0') : this.mode === 1 ? $r('app.media.layout_1') : this.mode === 2 ? $r('app.media.layout_2') : this.mode === 3 ? $r('app.media.layout_3') : this.mode === 4 ? $r('app.media.layout_4') : $r('app.media.layout_5')).width(this.iconSize).height(this.iconSize * 1.12)
   }
 }

@@ -2,14 +2,14 @@
 
 updated: 2026-09-10
 
-状态：代码已实现、SDK 声明和官方指南已核对；构建、lint、模拟器与真机验证由 root 统一执行，本文不预先声明通过。
+状态：代码已实现、SDK 声明和官方指南已核对；2026-09-10 能力策略的9组独立矩阵测试已通过。构建、lint、模拟器与真机验证由 root 统一执行，本文不预先声明4K或双摄拍摄通过。
 
 ## 服务边界与契约
 
 实现文件：`entry/src/main/ets/services/CameraService.ets` 与 `RecordedMediaValidator.ets`。普通服务类不持有 ArkUI 观察状态，不导入 native 库；UI/VM 负责权限、窗口、布局、原生 EGL 生命周期、图库保存和产品提示。
 
-- `probe(context)` 返回 `CapabilityResult`：`available/reason/sdkApiVersion`、前后预览尺寸和传感器方向、`separateRecordingSupported/frameRate`。结果不是机型白名单，不构造模拟相机。
-- `open(context, frontSurface, backSurface)` 再次探测并创建两路独立输入、预览输出、会话；任一路失败释放两路。参数是原生合成器产生的相机输入 Surface ID。
+- `probe(context, preferredQuality = 720)` 返回 `CapabilityResult`：`available/reason/sdkApiVersion`、前后预览尺寸和传感器方向、`separateRecordingSupported/mergedRecordingSupported/frameRate`、`supportedQualities/mergedQualities/separateQualities/selectedQuality`。结果不是机型白名单，不构造模拟相机。
+- `open(context, frontSurface, backSurface, preferredQuality?)` 再次探测并创建两路独立输入、预览输出、会话；任一路失败释放两路。省略质量参数时沿用最近一次 probe 请求。参数是原生合成器产生的相机输入 Surface ID。
 - `prepareRecording(context, options)` 接受 `{mode: 'merged' | 'separate', width, height, frameRate, audioEnabled}`，返回 `{mode, recordSurfaceId, width, height, frameRate, paths, audioNote}`。
 - `startRecording()` 启动已准备的录制器和可选 Camera VideoOutput。
 - `stopRecording()` 返回 `{mode, paths, audioNote, width, height, durationMs, files}`。合并为一个文件，分轨顺序固定为前、后。返回前停止编码、关闭文件、提取真实元数据并解码首帧；失败不将半成品标作已保存。
@@ -42,7 +42,24 @@ updated: 2026-09-10
 
 先检查 `deviceInfo.sdkApiVersion >= 18`、Camera Core SysCap，再调用 API18 的 `getCameraDevice/getCameraConcurrentInfos/CameraInput.open(type)`。静态编译使用 SDK26，旧系统不会执行新增调用。得到前后逻辑相机后，按 `cameraId` 对应并发结果，模式和输出均来自并发能力集。返回空、缺少任一路或无可用预览 Profile 即提示不可用。
 
-当前只选择 SDR RGBA8888 / YUV420SP，长边不超过1920、短边不超过1080；预览优先16:9的1080p，其次能力集内的较低尺寸，不强行指定4K。分轨实际录制从同宽高比的 Video Profiles 中，按设置的720/1080短边上限选择两路像素总量最大的可用组合；帧率必须有交集且不超过30 fps。不存在所选画质的组合即明确提示切换画质或合并保存，不将1080p冒作720p。无匹配 Video Profile 仍可提供双摄预览及合并输出，但明确关闭分轨录像入口。实际添加输出前还有 `canAddInput/canAddOutput` 检测。
+当前选择 SDR RGBA8888 / YUV420SP，质量选项为720、1080、2160（UHD）。每档从两路各自并发模式的预览能力生成交集，只有两路都具有真实1280×720、1920×1080或3840×2160（允许宽高互换）时才提供对应档位；不会把单摄最高规格、只有 VideoProfile 的4K、另一侧缺少的4K、或 HDR-only Profile 当作已支持的双摄合并画质。4K仍需GPU资源和编码器实际接受规格。
+
+选择不超过 `preferredQuality` 的最大真实档位，实际尺寸返回给 native；例如请求2160但两路最多1080，则返回 `selectedQuality=1080`，VM必须先同步UI质量再创建对应尺寸的合成画布。设备仅有1080而没有720预览时，请求720会返回不可用，但 `supportedQualities=[1080]` 仍提供给UI选择。`probe` 在相机已经打开时只返回当前能力，切换质量需要VM先释放旧相机与native再probe/open。
+
+`supportedQualities` 与 `mergedQualities` 保持相同，专门表示两路真实预览支持的照片/合并质量，不能混入只有VideoOutput支持的4K。`selectedQuality` 始终是实际预览档位。`separateQualities` 独立表示当前会话模式下前后 VideoProfile 的同档、同宽高比、共同帧率（不超过30fps）交集，可能高于预览档位。两个 `...RecordingSupported` 布尔值分别表示最近一次 `preferredQuality` 是否在对应质量列表内；VM改变或回退质量后应以列表对应新值判断，不沿用旧请求的布尔值。
+
+| 并发能力 | 照片/合并质量 | 分轨质量 |
+| --- | --- | --- |
+| 两路preview和video都有UHD | 可提供2160 | 可提供2160 |
+| 两路preview最多1080，video可UHD | 最大1080，不能放大冒充4K | 可直接接真实UHD VideoOutput，预览保持1080 |
+| 两路preview可UHD，video最大1080 | 可提供2160 | 最大1080 |
+| 只有一侧可UHD，或无共同帧率 | 只取两侧preview交集 | 只取两侧video规格与帧率交集 |
+
+`prepareRecording` 合并路径检查当前实际预览是否足够，拒绝720输入放大保存成4K；分轨路径依据 `separateQualities` 和真实VideoProfile，可在较低预览下输出更高质量的原始视频。3840×2160输出上限仅对已满足条件的设备开放。实际添加输出前还有 `canAddInput/canAddOutput` 检测，编码器prepare失败仍返回不可用，不能只靠相机规格宣称录像成功。
+
+策略验证使用 `tests/camera-policy.test.cjs` 执行实际服务源码并注入明确的相机能力fixture；覆盖API17和SysCap提前退出、双侧4K、非对称4K、只有4K VideoProfile、只有4K PreviewProfile、分轨帧率无交集、请求720不擅自启动1080、低分辨率输入拒绝4K编码分配。9组矩阵全部通过；它们只验证选择与守护逻辑，不构造摄像头、编码器或文件，不是设备能力通过证据。
+
+MediaSelfTest 的报告区分 `outcome=passed/failed/blocked`，`passed` 在阻塞时仍为false。编码前通过API11 `getAvailableEncoder` 保存能力数组；当平台没有 `video/avc` 视频编码器时，将该项记录为blocked并解释原因，继续独立JPEG/作品存储测试。能力查询或有编码器时prepare失败不会仅凭5400103被猜测成“缺编码器”，仍需实际日志证据归因。
 
 合并录制的 AVRecorder 输入采用 `VIDEO_SOURCE_TYPE_SURFACE_YUV` 原始 Surface 路径；`SURFACE_ES` 表示已经编码的码流，不能直接接 GL RGBA。官方 Media Kit 介绍提到 RGBA Surface 视频源，但 GL→AVRecorder 的目标设备实际 Buffer 格式协商尚未验证，必须记录真机结果。若设备拒绝规格，服务报错并释放，不输出假文件或自动截图替代录像。
 
@@ -57,4 +74,4 @@ updated: 2026-09-10
 - SDK26：`@ohos.multimedia.camera.d.ts` 的并发信息、泛型 createSession、输入/输出事件、会话配置、Video Profile；`@ohos.multimedia.media.d.ts` 的 AVRecorderProfile、输入 Surface、单 MIC 约束、状态机；`@ohos.deviceInfo.d.ts` 的 sdkApiVersion。
 - ArkUI 知识检索器未包含 CameraSession/AVRecorder 对应条目，因此按技能允许的官方 CLI/SDK 回退核实。
 
-必须真机验收：双摄能力返回与持续帧输出、1080/720规格、合并 RGBA 编码、两路独立编码负载、音画同步、分轨初始时间偏差、镜像/方向、文件可播放和时长、无麦克风权限、相机占用、后台中断、温升和长录像。已实现的元数据与首帧检查仍不能替代整段播放、同步和稳定性验收。
+必须真机验收：双摄能力返回与持续帧输出、720/1080/2160实际规格、合并 RGBA 编码、两路独立编码负载、音画同步、分轨初始时间偏差、镜像/方向、文件可播放和时长、无麦克风权限、相机占用、后台中断、温升和长录像。已实现的元数据与首帧检查仍不能替代整段播放、同步和稳定性验收。4K单张RGBA预览图约33MB、双路约66MB，拷贝和GPU缓冲还会增加峰值，不能由接口支持推断所有真机能持续录制。

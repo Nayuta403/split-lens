@@ -1,13 +1,19 @@
 #include "compositor.h"
 #include "shaders.h"
+#include "pixel_conversion.h"
 #include <EGL/eglext.h>
 #include <GLES2/gl2ext.h>
 #include <hilog/log.h>
 #include <native_buffer/buffer_common.h>
+#include <native_buffer/native_buffer.h>
+#include <poll.h>
+#include <unistd.h>
+#include <cerrno>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 #include <stdexcept>
 #include <utility>
 
@@ -31,6 +37,77 @@ void CheckGl(const char *operation)
 {
     GLenum error = glGetError();
     Check(error == GL_NO_ERROR, std::string(operation) + ": OpenGL error " + std::to_string(error));
+}
+
+const char *EglErrorName(EGLint error)
+{
+    switch (error) {
+        case EGL_SUCCESS: return "EGL_SUCCESS";
+        case EGL_NOT_INITIALIZED: return "EGL_NOT_INITIALIZED";
+        case EGL_BAD_ACCESS: return "EGL_BAD_ACCESS";
+        case EGL_BAD_ALLOC: return "EGL_BAD_ALLOC";
+        case EGL_BAD_ATTRIBUTE: return "EGL_BAD_ATTRIBUTE";
+        case EGL_BAD_CONFIG: return "EGL_BAD_CONFIG";
+        case EGL_BAD_CONTEXT: return "EGL_BAD_CONTEXT";
+        case EGL_BAD_CURRENT_SURFACE: return "EGL_BAD_CURRENT_SURFACE";
+        case EGL_BAD_DISPLAY: return "EGL_BAD_DISPLAY";
+        case EGL_BAD_MATCH: return "EGL_BAD_MATCH";
+        case EGL_BAD_NATIVE_PIXMAP: return "EGL_BAD_NATIVE_PIXMAP";
+        case EGL_BAD_NATIVE_WINDOW: return "EGL_BAD_NATIVE_WINDOW";
+        case EGL_BAD_PARAMETER: return "EGL_BAD_PARAMETER";
+        case EGL_BAD_SURFACE: return "EGL_BAD_SURFACE";
+        case EGL_CONTEXT_LOST: return "EGL_CONTEXT_LOST";
+        default: return "UNKNOWN_EGL_ERROR";
+    }
+}
+
+void CheckEgl(bool okay, const char *operation)
+{
+    if (okay) return;
+    // Read after the failed call. An eglGetError expression in another Check argument
+    // could be evaluated before the EGL call by the C++ compiler and lose the real failure.
+    EGLint error = eglGetError();
+    char code[16] {};
+    std::snprintf(code, sizeof(code), "0x%04x", error);
+    throw std::runtime_error(std::string(operation) + " failed: " + EglErrorName(error) + " (" + code + ")");
+}
+
+const char *SafeString(const char *value)
+{
+    return value ? value : "unavailable";
+}
+
+void WaitAndCloseFence(int &fence)
+{
+    if (fence < 0) return;
+    pollfd descriptor {fence, POLLIN, 0};
+    int ready;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    do {
+        int remainingMs = static_cast<int>(std::max<int64_t>(0,
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count()));
+        ready = poll(&descriptor, 1, remainingMs);
+    } while (ready < 0 && errno == EINTR && std::chrono::steady_clock::now() < deadline);
+    close(fence);
+    fence = -1;
+    Check(ready > 0 && (descriptor.revents & POLLIN), "Native image buffer fence timed out or failed");
+}
+
+Nv12Planes ReadNv12Planes(const OH_NativeBuffer_Planes &nativePlanes)
+{
+    Check(nativePlanes.planeCount == 2 || nativePlanes.planeCount == 3,
+        "Recorder NV12 plane metadata must contain Y and UV planes");
+    const auto &y = nativePlanes.planes[0];
+    const auto &uv = nativePlanes.planes[1];
+    Check(y.columnStride == 1 && uv.columnStride == 2,
+        "Recorder NV12 plane pixel strides are unsupported");
+    if (nativePlanes.planeCount == 3) {
+        const auto &v = nativePlanes.planes[2];
+        Check(uv.offset < UINT64_MAX && v.offset == uv.offset + 1 &&
+            v.rowStride == uv.rowStride && v.columnStride == 2,
+            "Recorder NV12 chroma planes are not interleaved U,V");
+    }
+    return {static_cast<size_t>(y.offset), y.rowStride, static_cast<size_t>(uv.offset), uv.rowStride};
 }
 
 GLuint Compile(GLenum type, const char *source)
@@ -161,8 +238,7 @@ void Compositor::EnsureInitialized() const
 
 void Compositor::MakeCurrent(EGLSurface surface)
 {
-    Check(eglMakeCurrent(display_, surface, surface, context_) == EGL_TRUE,
-        "Could not make compositor EGL context current: " + std::to_string(eglGetError()));
+    CheckEgl(eglMakeCurrent(display_, surface, surface, context_) == EGL_TRUE, "eglMakeCurrent");
 }
 
 GLuint Compositor::CreateProgram()
@@ -200,15 +276,35 @@ void Compositor::CreateTarget(Target &target, const std::string &surfaceId, int 
     try {
         Check(OH_NativeWindow_NativeWindowHandleOpt(target.window, SET_BUFFER_GEOMETRY, width, height) == 0,
             "Could not configure output surface dimensions");
-        // EGL produces raw RGBA. The AVRecorder input must be SURFACE_YUV (raw input), never ES.
-        // Hardware acceptance of RGBA is verified with an encoded-and-decoded device test.
+        // Preview is rendered directly by EGL. Recording explicitly supplies NV12 raw buffers
+        // to the public SURFACE_YUV source; it never relies on undocumented RGBA acceptance.
+        int32_t format = recording ? NATIVEBUFFER_PIXEL_FMT_YCBCR_420_SP : NATIVEBUFFER_PIXEL_FMT_RGBA_8888;
         Check(OH_NativeWindow_NativeWindowHandleOpt(target.window, SET_FORMAT,
-            static_cast<int32_t>(NATIVEBUFFER_PIXEL_FMT_RGBA_8888)) == 0, "Output surface does not accept RGBA");
+            format) == 0, "Output surface rejected the requested pixel format");
         // Bound time spent in eglSwapBuffers if the recorder/window stops consuming buffers.
         OH_NativeWindow_NativeWindowHandleOpt(target.window, SET_TIMEOUT, recording ? 250 : 100);
-        target.surface = eglCreateWindowSurface(display_, config_, reinterpret_cast<EGLNativeWindowType>(target.window), nullptr);
-        Check(target.surface != EGL_NO_SURFACE,
-            "EGL cannot render into this output surface: " + std::to_string(eglGetError()));
+        if (recording) {
+            uint64_t usage = 0;
+            Check(OH_NativeWindow_NativeWindowHandleOpt(target.window, GET_USAGE, &usage) == 0,
+                "Cannot query recorder surface buffer usage");
+            usage |= NATIVEBUFFER_USAGE_CPU_READ | NATIVEBUFFER_USAGE_CPU_WRITE | NATIVEBUFFER_USAGE_MEM_DMA;
+            Check(OH_NativeWindow_NativeWindowHandleOpt(target.window, SET_USAGE, usage) == 0,
+                "Recorder surface cannot provide CPU-writable NV12 buffers");
+            target.usage = usage;
+            Check(OH_NativeWindow_NativeWindowHandleOpt(target.window, SET_COLOR_GAMUT,
+                static_cast<int32_t>(NATIVEBUFFER_COLOR_GAMUT_STANDARD_BT601)) == 0,
+                "Recorder surface rejected BT.601 color metadata");
+            int32_t configuredFormat = 0;
+            Check(OH_NativeWindow_NativeWindowHandleOpt(target.window, GET_FORMAT, &configuredFormat) == 0 &&
+                configuredFormat == NATIVEBUFFER_PIXEL_FMT_YCBCR_420_SP,
+                "Recorder surface did not retain the NV12 format request");
+            OH_LOG_Print(LOG_APP, LOG_INFO, 0xD004201, "SplitLensGL",
+                "NV12 output format=%{public}d size=%{public}dx%{public}d usage=%{public}llu",
+                configuredFormat, width, height, static_cast<unsigned long long>(usage));
+        } else {
+            target.surface = eglCreateWindowSurface(display_, config_, reinterpret_cast<EGLNativeWindowType>(target.window), nullptr);
+            CheckEgl(target.surface != EGL_NO_SURFACE, "eglCreateWindowSurface");
+        }
         target.width = width;
         target.height = height;
     } catch (...) {
@@ -231,22 +327,39 @@ Result Compositor::Initialize(const std::string &surfaceId, int width, int heigh
     error_.clear();
     try {
         display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-        Check(display_ != EGL_NO_DISPLAY && eglInitialize(display_, nullptr, nullptr), "EGL is unavailable on this device");
+        CheckEgl(display_ != EGL_NO_DISPLAY, "eglGetDisplay(EGL_DEFAULT_DISPLAY)");
+        EGLint majorVersion = 0;
+        EGLint minorVersion = 0;
+        CheckEgl(eglInitialize(display_, &majorVersion, &minorVersion) == EGL_TRUE, "eglInitialize(default display)");
+        OH_LOG_Print(LOG_APP, LOG_INFO, 0xD004201, "SplitLensGL",
+            "EGL %{public}d.%{public}d vendor=%{public}s version=%{public}s",
+            majorVersion, minorVersion, SafeString(eglQueryString(display_, EGL_VENDOR)),
+            SafeString(eglQueryString(display_, EGL_VERSION)));
+        CheckEgl(eglBindAPI(EGL_OPENGL_ES_API) == EGL_TRUE, "eglBindAPI(EGL_OPENGL_ES_API)");
         const EGLint configAttributes[] = {
             EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
             EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
             EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE
         };
         EGLint count = 0;
-        Check(eglChooseConfig(display_, configAttributes, &config_, 1, &count) && count > 0,
-            "No compatible EGL RGBA configuration");
+        CheckEgl(eglChooseConfig(display_, configAttributes, &config_, 1, &count) == EGL_TRUE, "eglChooseConfig(RGBA8,ES2,window+pbuffer)");
+        Check(count > 0, "EGL has no RGBA8/ES2 configuration supporting both window and pbuffer surfaces");
         const EGLint contextAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
         context_ = eglCreateContext(display_, config_, EGL_NO_CONTEXT, contextAttributes);
-        Check(context_ != EGL_NO_CONTEXT, "Could not create compositor EGL context");
+        CheckEgl(context_ != EGL_NO_CONTEXT, "eglCreateContext(ES2)");
         const EGLint pbufferAttributes[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
         offscreen_ = eglCreatePbufferSurface(display_, config_, pbufferAttributes);
-        Check(offscreen_ != EGL_NO_SURFACE, "Could not create compositor offscreen surface");
+        CheckEgl(offscreen_ != EGL_NO_SURFACE, "eglCreatePbufferSurface(1x1)");
         MakeCurrent(offscreen_);
+        GLint maximumTextureSize = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximumTextureSize);
+        OH_LOG_Print(LOG_APP, LOG_INFO, 0xD004201, "SplitLensGL",
+            "GL vendor=%{public}s renderer=%{public}s version=%{public}s maxTexture=%{public}d",
+            SafeString(reinterpret_cast<const char *>(glGetString(GL_VENDOR))),
+            SafeString(reinterpret_cast<const char *>(glGetString(GL_RENDERER))),
+            SafeString(reinterpret_cast<const char *>(glGetString(GL_VERSION))), maximumTextureSize);
+        Check(width <= maximumTextureSize && height <= maximumTextureSize,
+            "Canvas dimensions exceed this GPU's maximum texture size");
         const auto *extensions = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
         Check(extensions && std::strstr(extensions, "GL_OES_EGL_image_external"),
             "This GPU cannot sample camera surface textures");
@@ -303,7 +416,7 @@ Result Compositor::Resize(int width, int height)
 {
     EnsureInitialized();
     CheckSize(width, height);
-    Check(recording_.surface == EGL_NO_SURFACE, "Cannot change output size while recording");
+    Check(recording_.window == nullptr, "Cannot change output size while recording");
     if (preview_.window) {
         Check(OH_NativeWindow_NativeWindowHandleOpt(preview_.window, SET_BUFFER_GEOMETRY, width, height) == 0,
             "Could not resize preview surface");
@@ -360,12 +473,30 @@ Result Compositor::SetInputSize(int frontWidth, int frontHeight, int backWidth, 
 Result Compositor::SetRecordingSurface(const std::string &surfaceId, int width, int height)
 {
     EnsureInitialized();
-    Check(recording_.surface == EGL_NO_SURFACE, "A recording surface is already attached");
+    Check(recording_.window == nullptr, "A recording surface is already attached");
     Check(width == width_ && height == height_, "Recording size must match the composition canvas");
+    Check(width % 2 == 0 && height % 2 == 0, "NV12 recording requires even canvas dimensions");
     Check(Fresh(sources_[0]) && Fresh(sources_[1]), "Both cameras must provide live frames before recording");
     Check((!sources_[0].testFrame && !sources_[1].testFrame) || preview_.surface == EGL_NO_SURFACE,
         "Test frames cannot be recorded in a production preview session");
-    CreateTarget(recording_, surfaceId, width, height, true);
+    try {
+        CreateTarget(recording_, surfaceId, width, height, true);
+        MakeCurrent(offscreen_);
+        glGenTextures(1, &recordingTexture_);
+        ConfigureTexture(GL_TEXTURE_2D, recordingTexture_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glGenFramebuffers(1, &recordingFramebuffer_);
+        glBindFramebuffer(GL_FRAMEBUFFER, recordingFramebuffer_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, recordingTexture_, 0);
+        Check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE,
+            "GPU cannot allocate the requested recording canvas");
+        CheckGl("recording framebuffer allocation");
+        recordingReadback_.resize(static_cast<size_t>(width) * height * 4);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    } catch (...) {
+        ClearRecordingSurface();
+        throw;
+    }
     recordedFrames_ = 0;
     lastRecordTimestamp_ = 0;
     recordedSourceFrames_ = {sources_[0].frames, sources_[1].frames};
@@ -376,7 +507,15 @@ Result Compositor::SetRecordingSurface(const std::string &surfaceId, int width, 
 
 Result Compositor::ClearRecordingSurface()
 {
-    if (context_ != EGL_NO_CONTEXT && offscreen_ != EGL_NO_SURFACE) MakeCurrent(offscreen_);
+    if (context_ != EGL_NO_CONTEXT && offscreen_ != EGL_NO_SURFACE) {
+        MakeCurrent(offscreen_);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (recordingFramebuffer_) glDeleteFramebuffers(1, &recordingFramebuffer_);
+        if (recordingTexture_) glDeleteTextures(1, &recordingTexture_);
+    }
+    recordingFramebuffer_ = recordingTexture_ = 0;
+    recordingReadback_.clear();
+    recordingReadback_.shrink_to_fit();
     DestroyTarget(recording_);
     return {};
 }
@@ -466,10 +605,9 @@ void Compositor::Render(bool newFrame)
     if (preview_.surface != EGL_NO_SURFACE) {
         MakeCurrent(preview_.surface);
         Draw(preview_.width, preview_.height, 0);
-        Check(eglSwapBuffers(display_, preview_.surface),
-            "Preview surface stopped accepting frames: " + std::to_string(eglGetError()));
+        CheckEgl(eglSwapBuffers(display_, preview_.surface) == EGL_TRUE, "eglSwapBuffers(preview)");
     }
-    if (newFrame && recording_.surface != EGL_NO_SURFACE &&
+    if (newFrame && recording_.window != nullptr &&
         sources_[0].frames > recordedSourceFrames_[0] && sources_[1].frames > recordedSourceFrames_[1]) {
         if (!Fresh(sources_[0]) || !Fresh(sources_[1]) ||
             std::abs(sources_[0].arrival - sources_[1].arrival) > MAX_FRAME_SKEW_NS) {
@@ -479,12 +617,7 @@ void Compositor::Render(bool newFrame)
             int64_t timestamp = std::max(sources_[0].timestamp, sources_[1].timestamp);
             if (timestamp <= 0) timestamp = NowNs();
             if (timestamp > lastRecordTimestamp_) {
-                MakeCurrent(recording_.surface);
-                Draw(recording_.width, recording_.height, 0);
-                Check(OH_NativeWindow_NativeWindowHandleOpt(recording_.window, SET_UI_TIMESTAMP,
-                    static_cast<uint64_t>(timestamp)) == 0, "Cannot assign a recording frame timestamp");
-                Check(eglSwapBuffers(display_, recording_.surface),
-                    "Recorder stopped accepting composed frames: " + std::to_string(eglGetError()));
+                RecordNv12(timestamp);
                 lastRecordTimestamp_ = timestamp;
                 recordedSourceFrames_ = {sources_[0].frames, sources_[1].frames};
                 ++recordedFrames_;
@@ -492,6 +625,71 @@ void Compositor::Render(bool newFrame)
         }
     }
     MakeCurrent(offscreen_);
+}
+
+void Compositor::RecordNv12(int64_t timestamp)
+{
+    MakeCurrent(offscreen_);
+    glBindFramebuffer(GL_FRAMEBUFFER, recordingFramebuffer_);
+    try {
+        Draw(recording_.width, recording_.height, 0);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, recording_.width, recording_.height, GL_RGBA, GL_UNSIGNED_BYTE, recordingReadback_.data());
+        CheckGl("recording RGBA readback");
+    } catch (...) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        throw;
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    OHNativeWindowBuffer *windowBuffer = nullptr;
+    OH_NativeBuffer *nativeBuffer = nullptr;
+    int fence = -1;
+    bool mapped = false;
+    bool flushed = false;
+    try {
+        // NativeWindow copies this timestamp into the requested buffer, in nanoseconds.
+        Check(OH_NativeWindow_NativeWindowHandleOpt(recording_.window, SET_UI_TIMESTAMP,
+            static_cast<uint64_t>(timestamp)) == 0, "Cannot assign the NV12 recording frame timestamp");
+        int32_t result = OH_NativeWindow_NativeWindowRequestBuffer(recording_.window, &windowBuffer, &fence);
+        Check(result == 0 && windowBuffer != nullptr, "Recorder NV12 buffer request failed: " + std::to_string(result) +
+            " (format=" + std::to_string(NATIVEBUFFER_PIXEL_FMT_YCBCR_420_SP) +
+            ", size=" + std::to_string(recording_.width) + "x" + std::to_string(recording_.height) +
+            ", usage=" + std::to_string(recording_.usage) + ")");
+        WaitAndCloseFence(fence);
+        auto *handle = OH_NativeWindow_GetBufferHandleFromNative(windowBuffer);
+        Check(handle && handle->size > 0, "Recorder buffer has no valid memory description");
+        Check(handle->format == NATIVEBUFFER_PIXEL_FMT_YCBCR_420_SP,
+            "Recorder did not allocate the requested NV12 pixel format");
+        Check(handle->width >= recording_.width && handle->height >= recording_.height,
+            "Recorder buffer is smaller than the composition canvas");
+        Check(OH_NativeBuffer_FromNativeWindowBuffer(windowBuffer, &nativeBuffer) == 0 && nativeBuffer,
+            "Cannot access the recorder's native buffer");
+        Check(OH_NativeBuffer_SetColorSpace(nativeBuffer, OH_COLORSPACE_BT601_SMPTE_C_LIMIT) == 0,
+            "Recorder buffer cannot carry the required BT.601 limited-range metadata");
+        OH_NativeBuffer_Planes nativePlanes {};
+        void *address = nullptr;
+        result = OH_NativeBuffer_MapPlanes(nativeBuffer, &address, &nativePlanes);
+        mapped = result == 0;
+        Check(mapped && address, "Cannot map recorder NV12 image planes: " + std::to_string(result));
+        Nv12Planes planes = ReadNv12Planes(nativePlanes);
+        // The converter validates plane bounds/overlap before any write. Native padding is
+        // intentionally not interpreted as pixels; its layout comes only from MapPlanes.
+        RgbaToNv12(recordingReadback_.data(), recordingReadback_.size(), recording_.width, recording_.height, true,
+            static_cast<uint8_t *>(address), static_cast<size_t>(handle->size), planes);
+        result = OH_NativeBuffer_Unmap(nativeBuffer);
+        mapped = result != 0;
+        Check(result == 0, "Cannot unmap the completed NV12 recording frame: " + std::to_string(result));
+        Region region {nullptr, 0};
+        result = OH_NativeWindow_NativeWindowFlushBuffer(recording_.window, windowBuffer, -1, region);
+        Check(result == 0, "Recorder rejected the NV12 recording frame: " + std::to_string(result));
+        flushed = true;
+    } catch (...) {
+        if (fence >= 0) close(fence);
+        if (mapped && nativeBuffer) OH_NativeBuffer_Unmap(nativeBuffer);
+        if (windowBuffer && !flushed) OH_NativeWindow_NativeWindowAbortBuffer(recording_.window, windowBuffer);
+        throw;
+    }
 }
 
 Result Compositor::Snapshot(int source)
@@ -608,6 +806,85 @@ Result Compositor::InjectTestFrame(int source, std::vector<uint8_t> pixels, int 
     return {};
 }
 
+Result Compositor::BeginOffscreenTests()
+{
+    Check(preview_.surface == EGL_NO_SURFACE && recording_.window == nullptr,
+        "GPU self-tests require an offscreen, non-recording session; production camera sessions cannot be replaced");
+    Release();
+    SetSourceTransform(0, 0);
+    return Initialize("", 64, 64);
+}
+
+Result Compositor::TestNv12Output()
+{
+    EnsureInitialized();
+    Check(preview_.window == nullptr && recording_.window == nullptr &&
+        sources_[0].testFrame && sources_[1].testFrame,
+        "NV12 buffer self-test requires an idle offscreen synthetic-input session");
+    OH_NativeImage *consumer = OH_ConsumerSurface_Create();
+    Check(consumer != nullptr, "Cannot create the test NV12 buffer consumer");
+    OHNativeWindowBuffer *windowBuffer = nullptr;
+    OH_NativeBuffer *nativeBuffer = nullptr;
+    int fence = -1;
+    bool mapped = false;
+    Result result;
+    try {
+        uint64_t id = 0;
+        Check(OH_ConsumerSurface_SetDefaultSize(consumer, width_, height_) == 0 &&
+            OH_ConsumerSurface_SetDefaultUsage(consumer,
+                NATIVEBUFFER_USAGE_CPU_READ | NATIVEBUFFER_USAGE_CPU_WRITE | NATIVEBUFFER_USAGE_MEM_DMA) == 0,
+            "Cannot configure the test NV12 consumer");
+        Check(OH_NativeImage_GetSurfaceId(consumer, &id) == 0 && id != 0,
+            "Cannot resolve the NV12 test consumer's surface ID");
+        SetRecordingSurface(std::to_string(id), width_, height_);
+        RecordNv12(NowNs());
+        Check(OH_NativeImage_AcquireNativeWindowBuffer(consumer, &windowBuffer, &fence) == 0 && windowBuffer,
+            "Cannot acquire the flushed test NV12 frame");
+        WaitAndCloseFence(fence);
+        auto *handle = OH_NativeWindow_GetBufferHandleFromNative(windowBuffer);
+        Check(handle && handle->size > 0 && handle->format == NATIVEBUFFER_PIXEL_FMT_YCBCR_420_SP,
+            "Flushed test buffer is not NV12");
+        Check(OH_NativeBuffer_FromNativeWindowBuffer(windowBuffer, &nativeBuffer) == 0 && nativeBuffer,
+            "Cannot access the flushed test NV12 frame");
+        void *address = nullptr;
+        OH_NativeBuffer_Planes nativePlanes {};
+        int32_t mapResult = OH_NativeBuffer_MapPlanes(nativeBuffer, &address, &nativePlanes);
+        mapped = mapResult == 0;
+        Check(mapped && address, "Cannot map the flushed test NV12 frame");
+        Nv12Planes planes = ReadNv12Planes(nativePlanes);
+        ValidateNv12Planes(static_cast<size_t>(handle->size), width_, height_, planes);
+        result.width = width_;
+        result.height = height_;
+        size_t lumaSize = static_cast<size_t>(width_) * height_;
+        result.pixels.resize(lumaSize * 3 / 2);
+        const auto *bytes = static_cast<const uint8_t *>(address);
+        for (int y = 0; y < height_; ++y) {
+            std::memcpy(result.pixels.data() + static_cast<size_t>(y) * width_,
+                bytes + planes.yOffset + static_cast<size_t>(y) * planes.yStride, width_);
+        }
+        for (int y = 0; y < height_ / 2; ++y) {
+            std::memcpy(result.pixels.data() + lumaSize + static_cast<size_t>(y) * width_,
+                bytes + planes.uvOffset + static_cast<size_t>(y) * planes.uvStride, width_);
+        }
+        int32_t unmapResult = OH_NativeBuffer_Unmap(nativeBuffer);
+        mapped = unmapResult != 0;
+        Check(unmapResult == 0, "Cannot unmap the flushed test NV12 frame");
+        Check(OH_NativeImage_ReleaseNativeWindowBuffer(consumer, windowBuffer, -1) == 0,
+            "Cannot release the flushed test NV12 frame");
+        windowBuffer = nullptr;
+        ClearRecordingSurface();
+        OH_NativeImage_Destroy(&consumer);
+        return result;
+    } catch (...) {
+        if (fence >= 0) close(fence);
+        if (mapped && nativeBuffer) OH_NativeBuffer_Unmap(nativeBuffer);
+        if (windowBuffer) OH_NativeImage_ReleaseNativeWindowBuffer(consumer, windowBuffer, -1);
+        ClearRecordingSurface();
+        OH_NativeImage_Destroy(&consumer);
+        throw;
+    }
+}
+
 Result Compositor::Release()
 {
     for (auto &source : sources_) {
@@ -616,6 +893,11 @@ Result Compositor::Release()
     }
     bool current = context_ != EGL_NO_CONTEXT && offscreen_ != EGL_NO_SURFACE &&
         eglMakeCurrent(display_, offscreen_, offscreen_, context_) == EGL_TRUE;
+    if (current && recordingFramebuffer_) glDeleteFramebuffers(1, &recordingFramebuffer_);
+    if (current && recordingTexture_) glDeleteTextures(1, &recordingTexture_);
+    recordingFramebuffer_ = recordingTexture_ = 0;
+    recordingReadback_.clear();
+    recordingReadback_.shrink_to_fit();
     DestroyTarget(recording_);
     DestroyTarget(preview_);
     for (auto &source : sources_) {
