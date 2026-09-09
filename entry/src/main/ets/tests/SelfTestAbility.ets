@@ -11,7 +11,7 @@ export default class SelfTestAbility extends UIAbility {
   onCreate(want: Want, _launch: AbilityConstant.LaunchParam): void {
     this.scenario = (want.parameters?.scenario as string) || '';
   }
-  private async seedLibrary(): Promise<string> {
+  private async seedLibrary(separate: boolean = false): Promise<string> {
     const repository = new Repository();
     await repository.initialize(this.context);
     const existing = await repository.loadWorks();
@@ -20,17 +20,28 @@ export default class SelfTestAbility extends UIAbility {
     const source = dir + '/repository-photo.jpg';
     const copy = dir + '/library-photo.jpg';
     await fileIo.copyFile(source, copy);
-    await repository.addWork('photo', 'merged', [copy], 320, 240, 0, '合成测试素材（非相机实拍）');
+    const photoPaths: string[] = [copy];
+    if (separate) {
+      const backPhoto = dir + '/library-back.jpg';
+      await fileIo.copyFile(dir + '/fixture-back.jpg', backPhoto); photoPaths.push(backPhoto);
+    }
+    await repository.addWork('photo', separate ? 'separate' : 'merged', photoPaths, 320, 240, 0, '合成测试素材（非相机实拍）');
     const video = dir + '/fixture.mp4';
     if (await fileIo.access(video)) {
       const copyVideo = dir + '/library-video.mp4';
       await fileIo.copyFile(video, copyVideo);
-      await repository.addWork('video', 'merged', [copyVideo], 320, 240, 3, '合成测试素材（非相机实拍）');
+      const videoPaths: string[] = [copyVideo];
+      if (separate) {
+        const backVideo = dir + '/library-back.mp4';
+        await fileIo.copyFile(dir + '/fixture-back.mp4', backVideo); videoPaths.push(backVideo);
+      }
+      await repository.addWork('video', separate ? 'separate' : 'merged', videoPaths, 320, 240, 3, '合成测试素材（非相机实拍）');
     }
     return 'library seeded with explicitly labelled synthetic fixtures';
   }
   private async runTests(): Promise<string> {
     if (this.scenario === 'seed') { return this.seedLibrary(); }
+    if (this.scenario === 'seed-pair') { return this.seedLibrary(true); }
     const dir = this.context.filesDir + '/selftest';
     if (!await fileIo.access(dir)) { await fileIo.mkdir(dir); }
     const operation: Promise<string> = compositor.runGpuTests();

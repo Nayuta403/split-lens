@@ -35,24 +35,26 @@ export struct CameraScreen {
 
   @Builder
   Unavailable() {
-    Column({ space: 16 }) {
+    Column({ space: this.previewHeight < 280 ? 8 : 16 }) {
+      if (this.previewHeight >= 280) {
       Stack() {
         Circle().width(76).height(76).fill('#EBE7DB')
         LayoutIcon({ mode: this.vm.layout, iconSize: 29 })
       }
+      }
       Text(this.vm.state === 'starting' ? '正在连接相机' : '双摄暂不可用')
-        .fontSize(20).fontWeight(FontWeight.Medium).fontColor('#45443D').id('availability_title')
+        .fontSize(this.previewHeight < 280 ? 16 : 20).fontWeight(FontWeight.Medium).fontColor('#45443D').id('availability_title')
       Text(this.vm.reason || '返回拍摄页后将重新检测相机')
-        .fontSize(13).fontColor('#858278').textAlign(TextAlign.Center).lineHeight(21).id('availability_reason')
+        .fontSize(this.previewHeight < 280 ? 11 : 13).fontColor('#858278').textAlign(TextAlign.Center).lineHeight(this.previewHeight < 280 ? 17 : 21).maxLines(2).id('availability_reason')
       if (this.vm.state !== 'starting') {
         Button(this.vm.permissionDenied ? '去授权' : '重新检测')
-          .fontSize(14).fontColor('#51482B').backgroundColor('#E8D69B').height(40).padding({ left: 24, right: 24 })
+          .fontSize(14).fontColor('#51482B').backgroundColor('#E8D69B').height(this.previewHeight < 280 ? 32 : 40).padding({ left: 24, right: 24 })
           .id('retry_camera').onClick(() => {
             if (this.vm.permissionDenied) { void this.vm.openPermissionSettings(); } else { void this.vm.retry(); }
           })
-        Text('可继续查看构图、预设与已有作品').fontSize(11).fontColor('#A19D90')
+        if (this.previewHeight >= 280) { Text('可继续查看构图、预设与已有作品').fontSize(11).fontColor('#A19D90') }
       } else { LoadingProgress().width(28).height(28).color('#AF984C') }
-    }.width('100%').height('100%').padding(25).backgroundColor('#F1EEE5').justifyContent(FlexAlign.Center).id('unavailable_panel')
+    }.width('100%').height('100%').padding(this.previewHeight < 280 ? 12 : 25).backgroundColor('#F1EEE5').justifyContent(FlexAlign.Center).id('unavailable_panel')
   }
 
   @Builder

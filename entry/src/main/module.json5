@@ -12,7 +12,7 @@
     "installationFree": false,
     "pages": "$profile:main_pages",
     "abilities": [
-      {"name":"SelfTestAbility","srcEntry":"./ets/tests/SelfTestAbility.ets","startWindowIcon":"$media:app_icon","startWindowBackground":"$color:start_window_background","exported":true,"label":"$string:EntryAbility_label","icon":"$media:app_icon"},
+      {"name":"SelfTestAbility","srcEntry":"./ets/tests/SelfTestAbility.ets","startWindowIcon":"$media:app_icon","startWindowBackground":"$color:start_window_background","exported":false,"label":"$string:EntryAbility_label","icon":"$media:app_icon"},
       {
         "name": "EntryAbility",
         "srcEntry": "./ets/entryability/EntryAbility.ets",

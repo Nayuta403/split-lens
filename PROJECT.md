@@ -6,7 +6,9 @@ updated: 2026-09-10
 - bundle：`com.nayuta.splitlens`；模块：`entry`；ArkTS/ArkUI + C++ EGL。
 - 范围：复刻胡一分屏相机的原生拍摄、构图与保存体验。2026-09-10 用户在了解同类与能力限制后明确授权完整实现，不支持的系统/设备提示不可用。
 - 兼容：以 API17 为安装下限，API18 双摄功能运行时检测；编译 SDK26。HarmonyOS4/Android APK 不在原生HAP兼容范围。
-- 当前阶段：实现 active；尚未声明拍摄真机通过。
+- 当前阶段：已交付可运行实现与模拟器走查；真机拍摄验收待完成。
 - 产品：[brief](docs/product/brief.md)；设计：[spec](docs/design/spec.md)；实现：[implementation](docs/development/implementation.md)；验收：[acceptance](docs/testing/acceptance.md)；交接：[handoff](docs/handoff.md)。
 - 工作项：[完整复刻](work-items/001-replica.md)。
-- 设备：计划使用现有 HelloHarmonyPhone / API26 模拟器，root 独占 UI；没有已连接真机。
+- 设备：HelloHarmonyPhone / API26模拟器已安装并启动；无已连接真机。相机、NV12和视频编码限制详见验收。
+- 交付：[HAP](artifacts/delivery/SplitLens-1.0.0-unsigned.hap)、[说明书](artifacts/device-qa/20260910-delivery/index.html)、[运行脚本](scripts/run.sh)。
+- 后续硬件验收：[002](work-items/002-physical-camera-validation.md)。

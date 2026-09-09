@@ -2,6 +2,12 @@
 
 updated: 2026-09-10
 
-用户已授权完整复刻与运行时不支持提示，无需再次确认兼容方案。项目split-lens独立新建，当前实现active。root统一UI操作与构建，现有模拟器HelloHarmonyPhone尚待启动；真机未连接。
+实现已交付：双景相机，独立仓库分支codex/replica，无远端/未推送。用户已确认完整复刻和运行时不支持提示，无需重新确认此范围。
 
-已完成：前轮同类/接口预研、当前需求设计契约。下一步：整合双摄服务、原生合成器和页面，完成构建及设备验证。真实双摄与长录像仍未测。
+入口：PROJECT.md、docs/testing/acceptance.md、artifacts/delivery/manifest.json。原生ArkTS/ArkUI+EGL/NV12；真实CameraKit双摄服务；6布局、照片预览取帧、合并/分轨、720/1080/4K分能力选择、作品/系统保存/预设。
+
+验证：构建及lint通过，30步UI/数据/播放走查通过；GPU18项通过，CPU237项通过；实际摄影仍受真机条件阻塞。输入法首次初始化未授权，自定义键盘输入未测，默认预设完整通过。
+
+当前HelloHarmonyPhone / 127.0.0.1:5555保持运行，已安装最终未签名调试HAP并停留拍摄入口。所有本次录屏会话结束后释放；无其他长期测试进程需接管。新操作者仍须确认设备/占用，不能固定使用此地址。
+
+下一步是work-items/002-physical-camera-validation.md。若只体验当前模拟器，scripts/run.sh HelloHarmonyPhone可重跑。真机需设备及签名，不能拿未签名HAP直接宣称可安装真机。
