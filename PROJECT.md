@@ -1,6 +1,10 @@
 # 双景相机 · SplitLens
 
-updated: 2026-09-10
+## 2026-10-20 环境恢复复查
+
+本次已用恢复后的 DevEco Studio 26.0.0.851 重新编译成功；安装和模拟器基础交互仍待官方协议确认及镜像恢复。lint 为 22 错误 / 0 警告，具体诊断、证据与未测边界见[本次测试记录](docs/testing/environment-restore-20261020.md)。以下原验收仍为历史范围。
+
+updated: 2026-10-20
 
 - 项目根：`/Users/nayuta/workspace/harm/apps/split-lens`。独立本地 Git，无远端，不推送。
 - bundle：`com.nayuta.splitlens`；模块：`entry`；ArkTS/ArkUI + C++ EGL。
