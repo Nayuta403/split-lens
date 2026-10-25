@@ -211,7 +211,7 @@ export struct CameraScreen {
             this.areaWidth = Math.max(100, Number(area.width) - 32);
             this.areaHeight = Math.max(100, Number(area.height));
           })
-        Text(this.vm.message || (!this.vm.photoMode && this.vm.saveMode === 'separate' && !this.vm.canSeparate ? '当前设备不支持分轨录像，请选择合并保存' : this.vm.saveMode === 'separate' ? '分轨保存 · 前后各一份原始素材' :
+        Text(!this.vm.photoMode && this.vm.saveMode === 'separate' && !this.vm.canSeparate ? '当前设备不支持分轨录像，请选择合并保存' : this.vm.message || (this.vm.saveMode === 'separate' ? '分轨保存 · 前后各一份原始素材' :
           this.vm.available ? (this.vm.photoMode ? '双路预览取帧 · 画质受预览能力限制' : '拖动分割线或小窗，调整构图') : '记录眼前，也记录你'))
           .fontSize(12).fontColor('#716C60').maxLines(2).textAlign(TextAlign.Center).constraintSize({ minHeight: 38 })
           .padding({ left: 20, right: 20, top: 7, bottom: 7 }).id('camera_message')
@@ -276,21 +276,32 @@ struct CameraOption {
   @Param optionId: string = '';
   @Event action: () => void = () => {};
 
+  @Builder
+  Content() {
+    Row({ space: 12 }) {
+      Column({ space: 6 }) {
+        Text(this.label).fontSize(16).fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.available ? '#302E27' : '#716C60')
+        if (this.detail !== '') { Text(this.detail).fontSize(12).fontColor('#716C60').lineHeight(19) }
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      if (!this.available) { Text('不可用').fontSize(11).fontColor('#716C60') }
+      else if (this.selected) { Text('✓').fontSize(20).fontColor('#7B5B0C') }
+    }.width('100%').padding(16)
+  }
+
   build() {
-    Button() {
-      Row({ space: 12 }) {
-        Column({ space: 6 }) {
-          Text(this.label).fontSize(16).fontWeight(this.selected ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.available ? '#302E27' : '#79756A')
-          if (this.detail !== '') { Text(this.detail).fontSize(12).fontColor('#716C60').lineHeight(19) }
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-        if (!this.available) { Text('不可用').fontSize(11).fontColor('#716C60') }
-        else if (this.selected) { Text('✓').fontSize(20).fontColor('#7B5B0C') }
-      }.width('100%').padding(16)
-    }.type(ButtonType.Normal).backgroundColor(this.available && this.selected ? '#FBF0C8' : '#F2EFE7')
-      .border({ width: 1, color: this.available && this.selected ? '#B49336' : Color.Transparent })
-      .borderRadius(16).width('100%').constraintSize({ minHeight: 58 }).enabled(this.available)
-      .id(this.optionId).accessibilityText(this.label + '，' + this.detail + (!this.available ? '，不可用' : this.selected ? '，已选中' : ''))
-      .onClick(() => { this.action(); })
+    if (this.available) {
+      Button() { this.Content() }
+        .type(ButtonType.Normal).backgroundColor(this.selected ? '#FBF0C8' : '#F2EFE7')
+        .border({ width: 1, color: this.selected ? '#B49336' : Color.Transparent })
+        .borderRadius(16).width('100%').constraintSize({ minHeight: 58 })
+        .id(this.optionId).accessibilityText(this.label + '，' + this.detail + (this.selected ? '，已选中' : ''))
+        .onClick(() => { this.action(); })
+    } else {
+      // Non-interactive explanatory row keeps the reason readable instead of Button's disabled opacity.
+      Column() { this.Content() }
+        .backgroundColor('#F2EFE7').borderRadius(16).width('100%').constraintSize({ minHeight: 58 })
+        .id(this.optionId).accessibilityText(this.label + '，' + this.detail + '，不可用')
+    }
   }
 }
