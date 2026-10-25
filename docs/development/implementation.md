@@ -1,6 +1,8 @@
 # 实现记录
 
-updated: 2026-09-10
+2026-10-25：1.1 UI 与交互优化已交付，见 [本轮实现](ui-refresh-20261025.md)。以下为原始 1.0 实现与验证历史。
+
+updated: 2026-10-25
 
 采用 V2 状态管理和轻量MVVM：页面仅组装；CameraViewModel 管理拍摄状态、操作与服务协调；LibraryViewModel 管理作品与回看；Repository保存设置、预设、作品索引；CameraService封装权限以外的双摄/录像；C++ EGL合成器处理两个真实相机surface。
 
