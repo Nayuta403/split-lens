@@ -21,10 +21,14 @@ export struct LibraryScreen {
   Gallery() {
     if (this.vm.works.length === 0) {
       Column({ space: 15 }) {
-        Text('▧').fontSize(56).fontColor('#C5BB9F')
+        Stack() {
+          Rect().width(88).height(88).radius(28).fill('#F1E7C8')
+          Image($r('app.media.icon_library')).width(38).height(38)
+        }.margin({ bottom: 8 })
         Text('还没有作品').fontSize(21).fontColor('#5F594C')
-        Text('你与眼前的故事，会一起留在这里').fontSize(13).fontColor('#A19987')
-        Button('返回拍摄').fontSize(14).fontColor('#62532D').backgroundColor('#F0D57B').height(42)
+        Text('拍下你与眼前的第一张同框').fontSize(14).fontColor('#716C60')
+        Text('作品先保存在应用内，可另存到系统相册').fontSize(12).fontColor('#716C60').textAlign(TextAlign.Center).padding({ left: 24, right: 24 })
+        Button('返回拍摄').fontSize(14).fontColor('#62532D').backgroundColor('#F3D46A').height(48)
           .padding({ left: 26, right: 26 }).margin({ top: 12 }).id('empty_back').onClick(() => { this.back(); })
       }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).id('library_empty')
     } else {
@@ -37,7 +41,7 @@ export struct LibraryScreen {
                 else { Text('▶').fontSize(30).fontColor('#AE9C6A') }
                 Text(work.title).fontSize(11).fontColor(Color.White).backgroundColor('#70000000').padding(6).borderRadius(6).margin(7)
               }.width('100%').aspectRatio(0.8).backgroundColor('#EAE4D6').borderRadius(14).clip(true)
-              Text(work.date).fontSize(10).fontColor('#A39A88').maxLines(1)
+              Text(work.date).fontSize(10).fontColor('#716C60').maxLines(1)
             }.width('100%').id('work_' + work.id).onClick(() => { this.vm.select(work); })
           }
         }, (work: WorkViewModel) => work.id)
@@ -52,7 +56,7 @@ export struct LibraryScreen {
         if (this.vm.selected.sources.length > 1) {
           Row({ space: 8 }) {
             ForEach([0, 1], (index: number) => {
-              Button(index === 0 ? '前摄素材' : '后摄素材').fontSize(13).height(35)
+              Button(index === 0 ? '前摄素材' : '后摄素材').fontSize(13).height(44)
                 .backgroundColor(this.vm.sourceIndex === index ? '#F0D57B' : '#EEEAE0').fontColor('#605540')
                 .id('source_' + index.toString()).onClick(() => { this.vm.sourceIndex = index; })
             }, (index: number) => index.toString())
@@ -73,8 +77,8 @@ export struct LibraryScreen {
             }
           }
         }.width('100%').layoutWeight(1).backgroundColor('#23231F').borderRadius(18).clip(true)
-        Text(this.vm.selected.descriptions[this.vm.sourceIndex] || this.vm.selected.description).fontSize(12).fontColor('#8C836E')
-        Text(this.vm.selected.note).fontSize(11).fontColor('#9E9684').textAlign(TextAlign.Center)
+        Text(this.vm.selected.descriptions[this.vm.sourceIndex] || this.vm.selected.description).fontSize(12).fontColor('#716C60')
+        Text(this.vm.selected.note).fontSize(11).fontColor('#716C60').textAlign(TextAlign.Center)
         Row({ space: 12 }) {
           Button('保存到系统相册').fontSize(14).backgroundColor('#F0D57B').fontColor('#574725').layoutWeight(1).height(44)
             .enabled(!this.vm.busy).id('save_gallery').onClick(() => { void this.vm.save(); })
@@ -88,13 +92,13 @@ export struct LibraryScreen {
   build() {
     Column() {
       Row() {
-        Button('‹').padding(0).fontSize(32).width(42).height(46).fontColor('#615B4F').backgroundColor(Color.Transparent)
+        Button('‹').padding(0).fontSize(32).width(48).height(48).fontColor('#615B4F').backgroundColor(Color.Transparent)
           .id('library_back').accessibilityText('返回').onClick(() => { this.goBack(); })
-        Text(this.vm.selected ? this.vm.selected.title : '我的作品').fontSize(20).fontWeight(FontWeight.Medium).layoutWeight(1)
-        if (!this.vm.selected) { Text(this.vm.works.length.toString() + ' 组').fontSize(12).fontColor('#A89B80').margin({ right: 20 }) }
+        Text(this.vm.selected ? this.vm.selected.title : '我的作品').fontSize(22).fontWeight(FontWeight.Medium).fontColor('#302E27').layoutWeight(1)
+        if (!this.vm.selected) { Text(this.vm.works.length.toString() + ' 组').fontSize(12).fontColor('#716C60').margin({ right: 20 }) }
       }.height(60).width('100%').padding({ left: 6 })
       if (this.vm.selected) { this.Detail() } else { this.Gallery() }
-      if (this.vm.message) { Text(this.vm.message).fontSize(12).fontColor('#9D8545').padding(12).id('library_message') }
+      if (this.vm.message) { Text(this.vm.message).fontSize(12).fontColor('#716C60').padding(12).id('library_message') }
     }.width('100%').height('100%').backgroundColor('#FAF8F1')
   }
 }
