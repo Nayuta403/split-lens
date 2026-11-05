@@ -11,6 +11,7 @@ struct Index {
   @Local vm: CameraViewModel = cameraViewModel;
   @Local library: LibraryViewModel = new LibraryViewModel(cameraViewModel.repository);
   private initialized: boolean = false;
+  private navigationPending: boolean = false;
   private paths: NavPathStack = new NavPathStack();
 
   onPageShow(): void {
@@ -25,11 +26,21 @@ struct Index {
   onPageHide(): void { void this.vm.suspend(); }
 
   private async openPage(name: string): Promise<void> {
-    await this.vm.suspend();
-    if (name === 'library') { await this.library.reload(); }
+    if (this.navigationPending || this.paths.size() > 0 || this.vm.recording) { return; }
+    this.navigationPending = true;
+    this.vm.menu = '';
+    // Navigate immediately; camera shutdown may take hundreds of milliseconds.
+    const closing: Promise<void> = this.vm.suspend();
     this.paths.pushPathByName(name, undefined);
+    try {
+      if (name === 'library') { await this.library.reload(); }
+      await closing;
+    } finally { this.navigationPending = false; }
   }
-  private returnToCamera(): void { this.paths.pop(); void this.vm.refreshLastThumbnail(); void this.vm.resume(); }
+  private returnToCamera(): void {
+    if (this.paths.size() === 0) { return; }
+    this.paths.pop(); void this.vm.refreshLastThumbnail(); void this.vm.resume();
+  }
 
   @Builder
   destination(name: string) {

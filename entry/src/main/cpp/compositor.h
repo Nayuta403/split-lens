@@ -66,6 +66,8 @@ public:
     Result InjectTestFrame(int source, std::vector<uint8_t> pixels, int width, int height);
     Result BeginOffscreenTests();
     Result TestNv12Output();
+    Result TestPreviewOutput(int width, int height);
+    Result InjectSurfaceTestFrame(int source, const std::vector<uint8_t> &pixels, int width, int height);
     Result Release();
 
 private:
@@ -108,7 +110,8 @@ private:
     void CreateTarget(Target &target, const std::string &surfaceId, int width, int height, bool recording);
     void DestroyTarget(Target &target);
     bool UpdateSources();
-    void Draw(int width, int height, int source);
+    void Draw(int width, int height, int source, bool preview = false);
+    void DrawPreview();
     void Render(bool newFrame);
     void RecordNv12(int64_t timestamp);
     bool Fresh(const Source &source) const;

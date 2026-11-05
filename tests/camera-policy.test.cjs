@@ -30,7 +30,10 @@ function fixture(frontQualities, backQualities, options = {}) {
 }
 function load(f, apiVersion = 26, syscap = true) {
   const calls = { manager: 0, concurrent: 0, recorder: 0 };
-  const output = () => ({ on() {}, off() {}, async release() {} });
+  const output = () => ({ on() {}, off() {}, setPreviewRotation(angle, locked) {
+    assert.equal(angle, 0, 'producer rotation must not duplicate compositor rotation');
+    assert.equal(locked, true);
+  }, async release() {} });
   const manager = {
     getCameraDevice(position) { return position === 1 ? f.front : f.back; },
     getCameraConcurrentInfos() { calls.concurrent++; return f.infos; },
@@ -41,7 +44,7 @@ function load(f, apiVersion = 26, syscap = true) {
       async start() {}, async stop() {}, async release() {} }; }
   };
   const camera = { SceneMode: modes, CameraPosition: { CAMERA_POSITION_FRONT: 1, CAMERA_POSITION_BACK: 0 },
-    CameraType: { CAMERA_TYPE_DEFAULT: 0 },
+    CameraType: { CAMERA_TYPE_DEFAULT: 0 }, ImageRotation: { ROTATION_0: 0 },
     CameraFormat: { CAMERA_FORMAT_RGBA_8888: 3, CAMERA_FORMAT_YUV_420_SP: 1003 },
     getCameraManager() { calls.manager++; return manager; } };
   const media = { async createAVRecorder() { calls.recorder++; throw new Error('Policy test must not create a recorder'); } };

@@ -274,8 +274,12 @@ void Compositor::CreateTarget(Target &target, const std::string &surfaceId, int 
     Check(OH_NativeWindow_CreateNativeWindowFromSurfaceId(id, &target.window) == 0 && target.window,
         "The output surface is unavailable");
     try {
-        Check(OH_NativeWindow_NativeWindowHandleOpt(target.window, SET_BUFFER_GEOMETRY, width, height) == 0,
-            "Could not configure output surface dimensions");
+        // XComponent owns preview buffer geometry. A photo's pixel dimensions are NOT
+        // the size of its on-screen surface (nor stable across aspect/layout changes).
+        if (recording) {
+            Check(OH_NativeWindow_NativeWindowHandleOpt(target.window, SET_BUFFER_GEOMETRY, width, height) == 0,
+                "Could not configure output surface dimensions");
+        }
         // Preview is rendered directly by EGL. Recording explicitly supplies NV12 raw buffers
         // to the public SURFACE_YUV source; it never relies on undocumented RGBA acceptance.
         int32_t format = recording ? NATIVEBUFFER_PIXEL_FMT_YCBCR_420_SP : NATIVEBUFFER_PIXEL_FMT_RGBA_8888;
@@ -417,12 +421,7 @@ Result Compositor::Resize(int width, int height)
     EnsureInitialized();
     CheckSize(width, height);
     Check(recording_.window == nullptr, "Cannot change output size while recording");
-    if (preview_.window) {
-        Check(OH_NativeWindow_NativeWindowHandleOpt(preview_.window, SET_BUFFER_GEOMETRY, width, height) == 0,
-            "Could not resize preview surface");
-        preview_.width = width;
-        preview_.height = height;
-    }
+    // Resize only the composition canvas. The ArkUI surface resizes independently.
     width_ = width;
     height_ = height;
     dirty_ = true;
@@ -548,7 +547,7 @@ bool Compositor::Fresh(const Source &source) const
     return source.hasFrame && source.arrival > 0 && NowNs() - source.arrival <= MAX_FRAME_AGE_NS;
 }
 
-void Compositor::Draw(int width, int height, int source)
+void Compositor::Draw(int width, int height, int source, bool preview)
 {
     glViewport(0, 0, width, height);
     glDisable(GL_BLEND);
@@ -581,7 +580,8 @@ void Compositor::Draw(int width, int height, int source)
         integer(hasFrames[i], sources_[i].hasFrame);
         integer(isTests[i], sources_[i].testFrame);
     }
-    pair("uOutputSize", width, height);
+    // Crop and border sizes use the same composition pixels for preview and export.
+    pair("uOutputSize", preview ? width_ : width, preview ? height_ : height);
     integer("uMirrorFront", layout_.mirrorFront);
     integer("uMode", layout_.mode);
     integer("uSource", source);
@@ -598,13 +598,27 @@ void Compositor::Draw(int width, int height, int source)
     CheckGl("draw");
 }
 
+void Compositor::DrawPreview()
+{
+        MakeCurrent(preview_.surface);
+        EGLint width = 0;
+        EGLint height = 0;
+        CheckEgl(eglQuerySurface(display_, preview_.surface, EGL_WIDTH, &width) == EGL_TRUE,
+            "eglQuerySurface(preview width)");
+        CheckEgl(eglQuerySurface(display_, preview_.surface, EGL_HEIGHT, &height) == EGL_TRUE,
+            "eglQuerySurface(preview height)");
+        CheckSize(width, height);
+        preview_.width = width;
+        preview_.height = height;
+        Draw(width, height, 0, true);
+}
+
 void Compositor::Render(bool newFrame)
 {
     dirty_ = false;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (preview_.surface != EGL_NO_SURFACE) {
-        MakeCurrent(preview_.surface);
-        Draw(preview_.width, preview_.height, 0);
+        DrawPreview();
         CheckEgl(eglSwapBuffers(display_, preview_.surface) == EGL_TRUE, "eglSwapBuffers(preview)");
     }
     if (newFrame && recording_.window != nullptr &&
@@ -726,10 +740,19 @@ Result Compositor::CaptureCurrent(int source)
     result.width = width_;
     result.height = height_;
     if (source != 0) {
-        auto &input = sources_[source - 1];
-        bool transpose = input.rotation == 90 || input.rotation == 270;
-        result.width = transpose ? input.height : input.width;
-        result.height = transpose ? input.width : input.height;
+        // A separate photo keeps the crop of its composition region, rather than
+        // unexpectedly widening the field of view to the entire sensor frame.
+        bool front = source == 1;
+        bool first = (layout_.mode == 2 || layout_.mode == 3) ?
+            front != layout_.swapped : front == layout_.swapped;
+        float part = first ? layout_.ratio : 1.0f - layout_.ratio;
+        if (layout_.mode == 0) result.height = std::max(1, static_cast<int>(std::round(height_ * part)));
+        if (layout_.mode == 1) result.width = std::max(1, static_cast<int>(std::round(width_ * part)));
+        if ((layout_.mode == 2 || layout_.mode == 3) && first) {
+            float pipWidth = std::min(layout_.pipSize * width_, height_ * (layout_.mode == 2 ? 0.75f : 1.0f));
+            result.width = std::max(1, static_cast<int>(std::round(pipWidth)));
+            result.height = std::max(1, static_cast<int>(std::round(pipWidth * (layout_.mode == 2 ? 4.0f / 3.0f : 1.0f))));
+        }
     }
     MakeCurrent(offscreen_);
     GLuint texture = 0;
@@ -813,6 +836,87 @@ Result Compositor::BeginOffscreenTests()
     Release();
     SetSourceTransform(0, 0);
     return Initialize("", 64, 64);
+}
+
+Result Compositor::TestPreviewOutput(int width, int height)
+{
+    EnsureInitialized();
+    Check(!preview_.window && !recording_.window && sources_[0].testFrame && sources_[1].testFrame,
+        "Preview self-test requires an offscreen synthetic session");
+    OH_NativeImage *consumer = OH_ConsumerSurface_Create();
+    Check(consumer != nullptr, "Cannot create preview test consumer");
+    try {
+        uint64_t id = 0;
+        Check(OH_ConsumerSurface_SetDefaultSize(consumer, width, height) == 0 &&
+            OH_NativeImage_GetSurfaceId(consumer, &id) == 0, "Cannot configure preview consumer");
+        CreateTarget(preview_, std::to_string(id), width_, height_, false);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        DrawPreview();
+        Check(preview_.width == width && preview_.height == height,
+            "Preview buffer was incorrectly sized to photo dimensions");
+        Result result;
+        result.width = width;
+        result.height = height;
+        result.pixels.resize(static_cast<size_t>(width) * height * 4);
+        glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, result.pixels.data());
+        CheckGl("preview surface readback");
+        for (int y = 0; y < height / 2; ++y) {
+            auto top = result.pixels.begin() + y * width * 4;
+            auto bottom = result.pixels.begin() + (height - 1 - y) * width * 4;
+            std::swap_ranges(top, top + width * 4, bottom);
+        }
+        CheckEgl(eglSwapBuffers(display_, preview_.surface) == EGL_TRUE, "preview test swap");
+        MakeCurrent(offscreen_);
+        DestroyTarget(preview_);
+        OH_NativeImage_Destroy(&consumer);
+        return result;
+    } catch (...) {
+        MakeCurrent(offscreen_);
+        DestroyTarget(preview_);
+        OH_NativeImage_Destroy(&consumer);
+        throw;
+    }
+}
+
+Result Compositor::InjectSurfaceTestFrame(int source, const std::vector<uint8_t> &pixels, int width, int height)
+{
+    EnsureInitialized();
+    Check(!preview_.window && !recording_.window && (source == 1 || source == 2) &&
+        pixels.size() == static_cast<size_t>(width) * height * 4, "Surface injection is offscreen test only");
+    Source &input = sources_[source - 1];
+    const int rotation = input.rotation;
+    Target producer;
+    try {
+        uint64_t id = 0;
+        Check(OH_ConsumerSurface_SetDefaultSize(input.image, width, height) == 0 &&
+            OH_NativeImage_GetSurfaceId(input.image, &id) == 0, "Cannot configure surface fixture");
+        CreateTarget(producer, std::to_string(id), width, height, false);
+        Check(OH_NativeWindow_NativeWindowHandleOpt(producer.window, SET_TRANSFORM, NATIVEBUFFER_ROTATE_NONE) == 0,
+            "Cannot lock raw producer rotation");
+        MakeCurrent(producer.surface);
+        ConfigureTexture(GL_TEXTURE_2D, input.testTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        input.width = width;
+        input.height = height;
+        input.rotation = 0;
+        input.hasFrame = input.testFrame = true;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        Draw(width, height, source);
+        CheckEgl(eglSwapBuffers(display_, producer.surface) == EGL_TRUE, "surface fixture swap");
+        input.rotation = rotation;
+        MakeCurrent(offscreen_);
+        input.pending.store(true);
+        UpdateSources();
+        Result result = CaptureCurrent(source);
+        input.hasFrame = false;
+        DestroyTarget(producer);
+        return result;
+    } catch (...) {
+        input.rotation = rotation;
+        MakeCurrent(offscreen_);
+        DestroyTarget(producer);
+        throw;
+    }
 }
 
 Result Compositor::TestNv12Output()

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <sstream>
@@ -78,6 +79,15 @@ void ColorAt(const Result &frame, int x, int y, Color expected)
                 std::to_string(channel) + " expected " + std::to_string(expected[channel]) + " got " +
                 std::to_string(frame.pixels[index + channel]));
         }
+    }
+}
+
+void SaveDiagnostic(const Result &frame, const char *name)
+{
+    std::ofstream output(std::string("/data/storage/el2/base/haps/entry/files/selftest/") + name, std::ios::binary);
+    output << "P6\n" << frame.width << ' ' << frame.height << "\n255\n";
+    for (size_t i = 0; i < frame.pixels.size(); i += 4) {
+        output.write(reinterpret_cast<const char *>(frame.pixels.data() + i), 3);
     }
 }
 
@@ -245,6 +255,8 @@ std::string splitlens::RunGpuTests()
     });
 
     Case("source readback preserves top-left orientation", [&]() {
+        layout.mode = 4;
+        Run([](Compositor &engine) { return engine.Resize(4, 2); });
         std::vector<uint8_t> pixels;
         const Color colors[] = {RED, RED, GREEN, GREEN, BLUE, BLUE, YELLOW, YELLOW};
         for (auto color : colors) pixels.insert(pixels.end(), color.begin(), color.end());
@@ -268,6 +280,7 @@ std::string splitlens::RunGpuTests()
         Set(layout);
     });
     Case("clockwise source rotation and dimensions", []() {
+        Run([](Compositor &engine) { return engine.Resize(2, 4); });
         Run([](Compositor &engine) { return engine.SetSourceTransform(90, 0); });
         auto frame = Snap(1);
         Require(frame.width == 2 && frame.height == 4, "90-degree source dimensions must transpose");
@@ -279,9 +292,118 @@ std::string splitlens::RunGpuTests()
     Case("atomic source pair", []() {
         auto frame = Run([](Compositor &engine) { return engine.SnapshotPair(); });
         Require(frame.width == 2 && frame.height == 4 && frame.second &&
-            frame.second->width == 64 && frame.second->height == 64, "Pair source dimensions are incorrect");
+            frame.second->width == 2 && frame.second->height == 4, "Pair must use the composition crop");
         ColorAt(frame, 0, 0, BLUE);
-        ColorAt(*frame.second, 32, 32, BLUE);
+        ColorAt(*frame.second, 1, 2, BLUE);
+    });
+    Case("four aspects six layouts and extreme drags retain both cameras", [&]() {
+        Run([](Compositor &engine) { return engine.SetSourceTransform(0, 0); });
+        const int dimensions[][2] = {{72, 128}, {72, 96}, {72, 72}, {128, 72}};
+        for (const auto &size : dimensions) {
+            Run([&](Compositor &engine) { return engine.Resize(size[0], size[1]); });
+            for (int mode = 0; mode < 6; ++mode) for (float edge : {-100.0f, 100.0f}) {
+                Inject(1, 64, 64, RED);
+                Inject(2, 64, 64, BLUE);
+                layout = Layout {};
+                layout.mode = mode;
+                layout.border = 0;
+                layout.ratio = edge;
+                layout.pipX = layout.pipY = edge;
+                layout.pipSize = 0.32f;
+                Set(layout);
+                auto frame = Snap();
+                int red = 0;
+                int blue = 0;
+                for (size_t p = 0; p < frame.pixels.size(); p += 4) {
+                    if (frame.pixels[p] > 250) ++red;
+                    if (frame.pixels[p + 2] > 250) ++blue;
+                }
+                Require(red > size[0] * size[1] / 100 && blue > size[0] * size[1] / 100,
+                    "A camera disappeared at a drag limit");
+                Require(red + blue == size[0] * size[1], "Black margin or unfilled pixel in composition");
+            }
+        }
+    });
+    Case("preview surface dimensions differ from export for all four aspects", [&]() {
+        const int dimensions[][2] = {{72, 128}, {72, 96}, {72, 72}, {128, 72}};
+        for (const auto &size : dimensions) {
+            Run([&](Compositor &engine) { return engine.Resize(size[0] * 2, size[1] * 2); });
+            Inject(1, 64, 64, RED);
+            Inject(2, 64, 64, BLUE);
+            layout = Layout {};
+            layout.border = 0;
+            Set(layout);
+            auto frame = Run([&](Compositor &engine) { return engine.TestPreviewOutput(size[0], size[1]); });
+            SaveDiagnostic(frame, "preview-test.ppm");
+            ColorAt(frame, 2, 2, BLUE);
+            ColorAt(frame, size[0] - 3, size[1] - 3, RED);
+            ColorAt(frame, size[0] / 2, size[1] / 2 - 3, BLUE);
+            ColorAt(frame, size[0] / 2, size[1] / 2 + 3, RED);
+        }
+    });
+    Case("separate photos use exactly the composition region crop", [&]() {
+        Run([](Compositor &engine) { return engine.Resize(80, 120); });
+        std::vector<uint8_t> pixels(64 * 64 * 4);
+        for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
+            size_t i = (y * 64 + x) * 4;
+            pixels[i] = x * 4; pixels[i + 1] = y * 4; pixels[i + 2] = 64; pixels[i + 3] = 255;
+        }
+        Run([&](Compositor &engine) { return engine.InjectTestFrame(1, pixels, 64, 64); });
+        Run([&](Compositor &engine) { return engine.InjectTestFrame(2, pixels, 64, 64); });
+        layout = Layout {};
+        layout.border = 0;
+        layout.ratio = 0.4f;
+        layout.mirrorFront = false;
+        Set(layout);
+        auto merged = Snap();
+        auto pair = Run([](Compositor &engine) { return engine.SnapshotPair(); });
+        Require(pair.width == 80 && pair.height == 72 && pair.second->height == 48,
+            "Separate photos must have their own region dimensions");
+        for (int y = 0; y < 120; ++y) for (int x = 0; x < 80; ++x) {
+            auto &part = y < 48 ? *pair.second : pair;
+            size_t from = ((y < 48 ? y : y - 48) * 80 + x) * 4;
+            Color color {part.pixels[from], part.pixels[from + 1], part.pixels[from + 2], 255};
+            ColorAt(merged, x, y, color);
+        }
+    });
+    Case("NativeImage OES raw producer rotation occurs exactly once", [&]() {
+        std::vector<uint8_t> pixels(64 * 32 * 4);
+        for (int y = 0; y < 32; ++y) for (int x = 0; x < 64; ++x) {
+            auto color = y < 16 ? (x < 32 ? RED : GREEN) : (x < 32 ? BLUE : YELLOW);
+            std::copy(color.begin(), color.end(), pixels.begin() + (y * 64 + x) * 4);
+        }
+        layout = Layout {};
+        layout.mode = 4; layout.border = 0; layout.mirrorFront = false;
+        Set(layout);
+        Run([](Compositor &engine) { return engine.Resize(32, 64); });
+        Run([](Compositor &engine) { return engine.SetSourceTransform(90, 0); });
+        auto frame = Run([&](Compositor &engine) { return engine.InjectSurfaceTestFrame(1, pixels, 64, 32); });
+        SaveDiagnostic(frame, "surface-input-test.ppm");
+        ColorAt(frame, 4, 4, BLUE);
+        ColorAt(frame, 27, 4, RED);
+        ColorAt(frame, 4, 59, YELLOW);
+        ColorAt(frame, 27, 59, GREEN);
+    });
+    Case("both sensors support all four rotations without stretching", [&]() {
+        std::vector<uint8_t> pixels(64 * 32 * 4);
+        for (int y = 0; y < 32; ++y) for (int x = 0; x < 64; ++x) {
+            auto color = y < 16 ? (x < 32 ? RED : GREEN) : (x < 32 ? BLUE : YELLOW);
+            std::copy(color.begin(), color.end(), pixels.begin() + (y * 64 + x) * 4);
+        }
+        const Color expected[][4] = {{RED, GREEN, BLUE, YELLOW}, {BLUE, RED, YELLOW, GREEN},
+            {YELLOW, BLUE, GREEN, RED}, {GREEN, YELLOW, RED, BLUE}};
+        for (int source : {1, 2}) for (int turn = 0; turn < 4; ++turn) {
+            Run([&](Compositor &engine) { return engine.InjectTestFrame(source, pixels, 64, 32); });
+            Run([&](Compositor &engine) { return engine.SetSourceTransform(turn * 90, turn * 90); });
+            int width = turn % 2 ? 32 : 64;
+            int height = turn % 2 ? 64 : 32;
+            Run([&](Compositor &engine) { return engine.Resize(width, height); });
+            auto frame = Snap(source);
+            ColorAt(frame, 4, 4, expected[turn][0]);
+            ColorAt(frame, width - 5, 4, expected[turn][1]);
+            ColorAt(frame, 4, height - 5, expected[turn][2]);
+            ColorAt(frame, width - 5, height - 5, expected[turn][3]);
+        }
     });
     Case("stale camera frames are rejected", []() {
         std::this_thread::sleep_for(std::chrono::milliseconds(2100));

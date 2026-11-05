@@ -27,7 +27,7 @@ export struct SettingsScreen {
           Column({ space: 8 }) {
             Text('当前构图').fontSize(12).fontColor('#716C60')
             Text(this.vm.layoutName + '  ·  ' + this.vm.aspect).fontSize(20).fontWeight(FontWeight.Medium).fontColor('#302E27').id('current_composition')
-            Text(this.vm.saveMode === 'merged' ? '合并保存 · 构图、边框与镜像写入成片' : '分轨保存 · 前后各一份原始素材，边框与镜像仅用于合并')
+            Text(this.vm.saveMode === 'merged' ? '合并保存 · 构图、边框与镜像写入成片' : '分轨保存 · 照片按构图区裁切，视频保留原始素材')
               .fontSize(12).fontColor('#716C60').lineHeight(20)
           }.alignItems(HorizontalAlign.Start).width('100%').padding(20).backgroundColor('#F5EBCB').borderRadius(20).margin({ top: 12 })
           this.SectionTitle('拍摄偏好')
@@ -37,7 +37,7 @@ export struct SettingsScreen {
               Text('合并画面保持你熟悉的自拍方向').fontSize(12).fontColor('#716C60')
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.vm.mirror }).selectedColor('#D5B653')
-              .accessibilityText('前摄镜像，仅合并保存生效').id('mirror_toggle').onChange((value: boolean) => { this.vm.changeMirror(value); })
+              .accessibilityText('前摄镜像，照片与合并视频生效').id('mirror_toggle').onChange((value: boolean) => { this.vm.changeMirror(value); })
           }.padding(17).backgroundColor('#FFFFFF').borderRadius(16).width('100%')
           Row() {
             Column({ space: 5 }) {
@@ -100,7 +100,7 @@ export struct SettingsScreen {
             Text('双摄是否可用，以当前设备为准').fontSize(15).fontWeight(FontWeight.Medium)
             Text('需要原生鸿蒙 API 18 及以上，并且设备向应用开放前后双摄。系统版本较低、无双摄组合或资源不足时，拍摄功能会显示不可用。').fontSize(12).fontColor('#716C60').lineHeight(20)
             Text('照片使用真实前后预览画面取帧，并非两颗相机同时曝光的原始照片。画质受当前双摄预览能力限制。').fontSize(12).fontColor('#716C60').lineHeight(20)
-            Text('合并保存会记录分屏、边框与前摄镜像；分轨保存前后各一份原始素材，不应用分屏构图。分轨视频仅前摄文件带录音。').fontSize(12).fontColor('#716C60').lineHeight(20)
+            Text('合并保存记录构图、边框与镜像。分轨照片保留各自构图区裁切与前摄镜像；圆形、斜分导出各自的矩形素材，不带遮罩和边框。分轨视频保留原始画面，仅前摄文件带录音。').fontSize(12).fontColor('#716C60').lineHeight(20)
             Text('切到后台会结束录像并释放相机。作品先保存在本机应用内，可在作品页另存系统相册；卸载应用会删除尚未另存的作品。').fontSize(12).fontColor('#716C60').lineHeight(20)
           }.alignItems(HorizontalAlign.Start)
             .padding(18).backgroundColor('#EFEBDF').borderRadius(16).width('100%').id('compatibility_help')

@@ -92,6 +92,7 @@ class RecorderChannel {
   started: boolean = false;
   outputStarted: boolean = false;
   outputAdded: boolean = false;
+  acceptingErrors: boolean = true;
 
   constructor(path: string) {
     this.path = path;
@@ -101,6 +102,7 @@ class RecorderChannel {
 /** Camera ownership is serialized here; the caller owns permissions and native EGL surfaces. */
 export class CameraService {
   onError?: (message: string) => void;
+  onRecordingError?: (message: string) => void;
   private manager?: camera.CameraManager;
   private choices: CameraChoice[] = [];
   private channels: CameraChannel[] = [];
@@ -108,6 +110,7 @@ export class CameraService {
   private capability: CapabilityResult = CameraService.unavailable('相机尚未就绪');
   private recording?: RecordingSession;
   private failure: string = '';
+  private recordingFailure: string = '';
   private generation: number = 0;
   private sequence: number = 0;
   private preferredQuality: number = 720;
@@ -389,6 +392,11 @@ export class CameraService {
     }
     channel.session.addOutput(channel.preview);
     await channel.session.commitConfig();
+    // NativeImage V2 includes the producer transform. Lock the producer to raw
+    // sensor orientation so the compositor's sensor rotation is applied exactly once.
+    channel.preview.setPreviewRotation(camera.ImageRotation.ROTATION_0, true);
+    console.info(`SplitLens input ${channel.choice.device.cameraId}: orientation=${channel.choice.device.cameraOrientation}, ` +
+      `type=${channel.choice.device.cameraType}, preview=${channel.choice.preview.size.width}x${channel.choice.preview.size.height}`);
     await channel.session.start();
     channel.started = true;
   }
@@ -442,6 +450,7 @@ export class CameraService {
         recording.height = sideways ? videoProfiles[0].size.width : videoProfiles[0].size.height;
       }
       this.recording = recording;
+      this.recordingFailure = '';
       try {
         if (options.mode === 'merged') {
           const recorder: RecorderChannel = await this.createRecorder(
@@ -465,8 +474,10 @@ export class CameraService {
         recording.paths = this.recorders.map((recorder: RecorderChannel): string => recorder.path);
         return recording;
       } catch (error) {
-        // A partially committed camera configuration cannot safely be reused.
-        await this.releaseInternal();
+        // Only separate recording mutates camera sessions. Merged recorder setup
+        // failures must not destroy healthy camera inputs.
+        if (options.mode === 'separate') { await this.releaseInternal(); }
+        else { await this.cleanupRecorders(true); }
         const err: BusinessError = error as BusinessError;
         console.error(`SplitLens prepare: ${err.code ?? 0} ${err.message}`);
         throw new Error(err.code ? '当前设备无法使用此录像规格，请重新打开相机后重试' : err.message);
@@ -481,7 +492,7 @@ export class CameraService {
     channel.file = await fileIo.open(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
     channel.recorder = await media.createAVRecorder();
     const generation: number = this.generation;
-    channel.recorder.on('error', (error: BusinessError): void => this.reportError(error, generation));
+    channel.recorder.on('error', (error: BusinessError): void => this.reportRecordingError(error, generation, channel));
     const profile: media.AVRecorderProfile = {
       fileFormat: media.ContainerFormatType.CFT_MPEG_4,
       videoCodec: media.CodecMimeType.VIDEO_AVC,
@@ -514,7 +525,7 @@ export class CameraService {
     recorder.cameraChannel = channel;
     recorder.output = this.manager.createVideoOutput(profile, recorder.surfaceId);
     const generation: number = this.generation;
-    recorder.output.on('error', (error: BusinessError): void => this.reportError(error, generation));
+    recorder.output.on('error', (error: BusinessError): void => this.reportRecordingError(error, generation, recorder));
     await session.stop();
     channel.started = false;
     session.beginConfig();
@@ -536,7 +547,14 @@ export class CameraService {
         throw new Error('录像未准备就绪');
       }
       try {
-        // Start consumers first. Native merged output is attached by the caller after this resolves.
+        // CameraKit's public recording lifecycle starts VideoOutput before AVRecorder.
+        // Merged output is attached by the caller after the recorder starts.
+        for (const channel of this.recorders) {
+          if (channel.output) {
+            await channel.output.start();
+            channel.outputStarted = true;
+          }
+        }
         for (const channel of this.recorders) {
           if (!channel.recorder) {
             throw new Error('录像组件已释放');
@@ -544,13 +562,8 @@ export class CameraService {
           await channel.recorder.start();
           channel.started = true;
         }
-        for (const channel of this.recorders) {
-          if (channel.output) {
-            await channel.output.start();
-            channel.outputStarted = true;
-          }
-        }
         this.requireHealthy();
+        if (this.recordingFailure) { throw new Error(this.recordingFailure); }
       } catch (error) {
         await this.releaseInternal();
         const err: BusinessError = error as BusinessError;
@@ -567,16 +580,9 @@ export class CameraService {
       if (!recording) {
         throw new Error('当前没有录像');
       }
-      let stopError: string = this.failure;
+      let stopError: string = this.failure || this.recordingFailure;
       for (const channel of this.recorders) {
-        if (channel.outputStarted && channel.output) {
-          try {
-            await channel.output.stop();
-          } catch (error) {
-            stopError = '视频输入已中断，本次录像未能完成';
-          }
-          channel.outputStarted = false;
-        }
+        // Stop the recorder while its camera stream is still supplying frames.
         if (channel.started && channel.recorder) {
           try {
             await channel.recorder.stop();
@@ -587,9 +593,15 @@ export class CameraService {
         } else {
           stopError = '录像尚未开始';
         }
+        channel.acceptingErrors = false;
+        if (channel.outputStarted && channel.output) {
+          try { await channel.output.stop(); }
+          catch (error) { console.warn(`SplitLens output stop after finalization: ${JSON.stringify(error)}`); }
+          channel.outputStarted = false;
+        }
       }
-      if (this.failure) {
-        stopError = this.failure;
+      if (this.failure || this.recordingFailure) {
+        stopError = this.failure || this.recordingFailure;
       }
       if (stopError) {
         await this.releaseInternal();
@@ -651,6 +663,7 @@ export class CameraService {
 
   private async cleanupRecorders(discard: boolean): Promise<void> {
     for (const channel of this.recorders) {
+      channel.acceptingErrors = false;
       if (channel.outputStarted && channel.output) {
         try { await channel.output.stop(); } catch (error) { /* Continue teardown of the other route. */ }
       }
@@ -670,8 +683,8 @@ export class CameraService {
           }
         } catch (error) {
           if (!discard) {
+            console.error(`SplitLens preview restore: ${JSON.stringify(error)}`);
             this.failure = '相机预览已中断，请重新打开相机';
-            this.onError?.(this.failure);
           }
         }
       }
@@ -692,6 +705,7 @@ export class CameraService {
     }
     this.recorders = [];
     this.recording = undefined;
+    this.recordingFailure = '';
   }
 
   private async releaseInternal(): Promise<void> {
@@ -745,12 +759,21 @@ export class CameraService {
   }
 
   private reportError(error: BusinessError, generation: number): void {
-    if (generation !== this.generation || this.failure) {
+    if (generation !== this.generation || this.failure || !error || error.code === 0) {
       return;
     }
     console.error(`SplitLens camera/recorder: ${error.code} ${error.message}`);
     this.failure = this.errorMessage(error);
     // The caller clears the EGL output before release, preventing writes into a destroyed Surface.
     this.onError?.(this.failure);
+  }
+
+  private reportRecordingError(error: BusinessError, generation: number, channel: RecorderChannel): void {
+    if (generation !== this.generation || !channel.acceptingErrors || !error || error.code === 0 || this.recordingFailure) {
+      return;
+    }
+    console.error(`SplitLens recorder: ${error.code} ${error.message}`);
+    this.recordingFailure = `录像组件出错（${error.code}），请重试或降低画质`;
+    this.onRecordingError?.(this.recordingFailure);
   }
 }

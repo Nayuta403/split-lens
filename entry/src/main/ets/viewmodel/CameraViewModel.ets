@@ -2,7 +2,7 @@ import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import compositor from 'libsplitlens.so';
 import { CameraService, CapabilityResult } from '../services/CameraService';
-import { CameraSettings, normalizeSettings, outputSize, PresetRecord, WorkRecord } from '../model/Models';
+import { CameraSettings, normalizeSettings, nextPresetName, outputSize, pipBounds, PresetRecord, WorkRecord } from '../model/Models';
 import { Repository } from '../model/Repository';
 
 @ObservedV2
@@ -58,6 +58,9 @@ export class CameraViewModel {
   private savedPresets: PresetRecord[] = [];
   private presetQueue: Promise<void> = Promise.resolve();
   private settingsTimer: number = -1;
+  private presetSequence: number = 0;
+  private recovering: boolean = false;
+  private cameraInterrupted: boolean = false;
 
   @Computed get qualityChoices(): number[] { return !this.photoMode && this.saveMode === 'separate' ? this.separateQualities : this.supportedQualities; }
   @Computed get canHD(): boolean { return this.qualityChoices.includes(1080); }
@@ -85,6 +88,10 @@ export class CameraViewModel {
       this.lastThumbnail = works.length > 0 ? works[0].thumbnail : '';
       this.ready = true;
       this.service.onError = (message: string): void => { this.handleServiceError(message); };
+      this.service.onRecordingError = (message: string): void => {
+        this.message = message;
+        if (this.recording && !this.operation) { void this.stopRecording(); }
+      };
       await this.activate();
     } catch (error) { this.fail('初始化失败，请重新打开应用', error); }
   }
@@ -104,6 +111,7 @@ export class CameraViewModel {
     if (this.closing) { await this.closing; }
     if (!this.ready || !this.context || !this.surfaceId || this.operation || !this.desiredActive || this.nativeReady) { return; }
     this.operation = true;
+    this.cameraInterrupted = false;
     this.state = 'starting';
     this.reason = '正在检测前后双摄';
     try {
@@ -131,10 +139,11 @@ export class CameraViewModel {
       compositor.setSourceTransform(this.capability.frontRotation, this.capability.backRotation);
       this.updateLayout();
       await this.service.open(this.context, surfaces.frontSurfaceId, surfaces.backSurfaceId);
+      if (this.cameraInterrupted) { throw new Error(this.reason); }
       const zoomRange = this.service.getZoomRange();
       this.zoomLevels = [0.5, 1, 2, 3].filter((level: number) => level >= zoomRange[0] && level <= zoomRange[1]);
       if (this.zoomLevels.length === 0) { this.zoomLevels = [1]; }
-      this.zoom = this.service.setZoom(Math.max(zoomRange[0], Math.min(zoomRange[1], this.zoom)));
+      this.zoom = this.service.setZoom(Math.max(zoomRange[0], Math.min(zoomRange[1], 1)));
       this.state = 'ready'; this.reason = '';
       if (!this.desiredActive) { await this.closeResources(); this.state = 'idle'; }
     } catch (error) {
@@ -161,7 +170,20 @@ export class CameraViewModel {
   private handleServiceError(message: string): void {
     this.reason = message;
     this.message = message;
-    void this.suspend();
+    this.cameraInterrupted = true;
+    // A camera error is not a navigation/background request. Do not clear desiredActive
+    // or race teardown against a recording operation that is already finalizing.
+    if (!this.operation) { void this.recoverPreview(); }
+  }
+
+  private async recoverPreview(): Promise<void> {
+    if (this.recovering) { return; }
+    this.recovering = true;
+    try {
+      if (this.recording) { await this.stopRecording(); }
+      else { await this.closeResources(); this.state = 'unavailable'; }
+      if (this.desiredActive) { await this.activate(); }
+    } finally { this.recovering = false; }
   }
 
   async shutter(): Promise<void> {
@@ -190,6 +212,7 @@ export class CameraViewModel {
       for (const path of paths) { await this.repository.removeFile(path); }
       this.message = '照片保存失败：' + this.errorText(error);
     } finally { this.state = this.nativeReady ? 'ready' : 'unavailable'; await this.finishOperation(); }
+    if (this.cameraInterrupted && this.desiredActive) { await this.recoverPreview(); }
   }
 
   private async startRecording(): Promise<void> {
@@ -224,6 +247,7 @@ export class CameraViewModel {
       this.state = 'unavailable'; this.reason = '录像未能启动，请重新检测相机';
       this.message = '无法开始录像：' + this.errorText(error);
     } finally { await this.finishOperation(); }
+    if (!this.recording && this.desiredActive) { await this.activate(); }
   }
 
   async stopRecording(): Promise<void> {
@@ -240,11 +264,15 @@ export class CameraViewModel {
       }
       const work = await this.repository.addWork('video', result.mode, result.paths, result.width, result.height, result.durationMs / 1000, result.audioNote, result.files.map((file) => [file.width, file.height]));
       this.lastThumbnail = work.thumbnail; this.message = '录像已保存到作品';
+      // Rebuild preview-only sessions after removing separate VideoOutputs. A device
+      // may accept removal yet leave its concurrent session unable to supply frames.
+      if (result.mode === 'separate') { await this.closeResources(); }
     } catch (error) {
       this.message = '录像保存失败：' + this.errorText(error);
       await this.closeResources(); this.reason = '录制已中断，请重新检测相机';
     }
     finally { this.state = this.nativeReady ? 'ready' : 'unavailable'; await this.finishOperation(); }
+    if (this.desiredActive && !this.recovering) { await this.activate(); }
   }
 
   async suspend(): Promise<void> {
@@ -267,10 +295,9 @@ export class CameraViewModel {
     try {
       const status = await compositor.getStatus();
       if (this.recording && (status.error !== '' || status.frontAgeMs > 2500 || status.backAgeMs > 2500)) {
+        console.error(`SplitLens recording health: ${JSON.stringify(status)}`);
         await this.stopRecording();
-        await this.closeResources();
-        this.state = 'unavailable'; this.reason = '拍摄画面已中断，请重新检测';
-        this.message = '录制已停止，可在作品中检查已保存的片段';
+        await this.recoverPreview();
       }
     } catch (_) { /* camera service also reports input interruptions */ }
     finally { this.healthChecking = false; }
@@ -279,7 +306,10 @@ export class CameraViewModel {
     for (let attempt = 0; attempt < 20; attempt++) {
       if (!this.desiredActive) { throw new Error('录像已取消'); }
       const status = await compositor.getStatus();
-      if (status.error !== '') { throw new Error('当前系统不支持此合成录像输出'); }
+      if (status.error !== '') {
+        console.error(`SplitLens merged recording: ${status.error}`);
+        throw new Error('合成录像输出失败，请降低画质或改用分轨视频');
+      }
       if (status.recordedFrames > 0) { return; }
       await new Promise<void>((resolve) => { setTimeout(resolve, 100); });
     }
@@ -308,26 +338,30 @@ export class CameraViewModel {
     if (releaseNative) { try { await compositor.release(); } catch (_) {} }
   }
 
-  setLayout(mode: number): void { this.layout = mode; this.updateLayout(); this.persistSoon(); }
+  setLayout(mode: number): void { this.layout = mode; this.clampPip(); this.updateLayout(); this.persistSoon(); }
   setRatio(value: number): void { this.ratio = Math.max(0.2, Math.min(0.8, value)); this.updateLayout(); this.persistSoon(); }
   swap(): void { this.swapped = !this.swapped; this.updateLayout(); this.persistSoon(); }
   movePip(x: number, y: number): void {
-    this.pipX = Math.max(0, Math.min(1 - this.pipSize, x));
-    this.pipY = Math.max(0, Math.min(0.78, y));
+    this.pipX = x; this.pipY = y; this.clampPip();
     this.updateLayout(); this.persistSoon();
+  }
+  private clampPip(): void {
+    const bounds: number[] = pipBounds(this.layout, this.aspectRatio, this.pipSize);
+    this.pipX = Math.max(0, Math.min(bounds[0], this.pipX));
+    this.pipY = Math.max(0, Math.min(bounds[1], this.pipY));
   }
   changeBorder(value: number): void { this.border = value; this.updateLayout(); this.persistSoon(); }
   changeColor(value: string): void { this.borderColor = value; this.updateLayout(); this.persistSoon(); }
   changeMirror(value: boolean): void { this.mirror = value; this.updateLayout(); this.persistSoon(); }
   changeAudio(value: boolean): void { this.audio = value; this.persistSoon(); }
-  changePipSize(value: number): void { this.pipSize = value; this.updateLayout(); this.persistSoon(); }
+  changePipSize(value: number): void { this.pipSize = value; this.clampPip(); this.updateLayout(); this.persistSoon(); }
   changeSaveMode(value: string): void {
     if (this.recording || this.busy) { return; }
     this.saveMode = value; this.fitQuality(); this.persistSoon();
   }
   async changeAspect(value: string): Promise<void> {
     if (this.recording || this.busy) { return; }
-    this.aspect = value; await this.resize(); this.persistSoon();
+    this.aspect = value; this.clampPip(); await this.resize(); this.updateLayout(); this.persistSoon();
   }
   async changeQuality(value: number): Promise<void> {
     if (this.recording || this.busy) { return; }
@@ -395,7 +429,8 @@ export class CameraViewModel {
   }
   private async savePresetNow(name: string): Promise<void> {
     const record = new PresetRecord();
-    record.id = Date.now().toString(); record.name = name.trim() || '我的构图 ' + (this.savedPresets.length + 1).toString();
+    record.id = Date.now().toString() + '_' + (this.presetSequence++).toString();
+    record.name = name.trim() || nextPresetName(this.savedPresets);
     record.settings = this.toSettings();
     const next = [record, ...this.savedPresets].slice(0, 20);
     try { await this.repository.savePresets(next); this.savedPresets = next; this.updatePresetList(); this.message = '预设已保存'; }

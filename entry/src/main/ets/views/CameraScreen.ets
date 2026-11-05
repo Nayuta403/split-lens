@@ -88,9 +88,13 @@ export struct CameraScreen {
           Blank()
           Row({ space: 8 }) {
             ForEach(this.vm.zoomLevels, (level: number) => {
-              Button(level.toString() + '×').fontSize(12).fontColor(this.vm.zoom === level ? '#FFD44A' : '#FFFFFF')
+              Button() {
+                Text(level.toString() + '×').fontSize(12).maxLines(1)
+                  .fontColor(this.vm.zoom === level ? '#FFD44A' : '#FFFFFF').textAlign(TextAlign.Center)
+              }.padding(0).type(ButtonType.Circle)
                 .backgroundColor(this.vm.zoom === level ? '#CE222222' : '#70535249').width(44).height(44)
-                .id('zoom_' + level.toString()).onClick(() => { this.vm.setZoom(level); })
+                .id('zoom_' + level.toString()).accessibilityText('后置变焦 ' + level.toString() + ' 倍')
+                .onClick(() => { this.vm.setZoom(level); })
             }, (level: number) => level.toString())
             Button('⇄').fontSize(24).width(44).height(44).fontColor(Color.White).backgroundColor('#70535249')
               .id('swap_cameras').accessibilityText('交换前后画面').onClick(() => { this.vm.swap(); })
@@ -103,7 +107,7 @@ export struct CameraScreen {
           Text('正在保存').fontSize(13).fontColor(Color.White)
         }.backgroundColor('#AA292820').padding(22).borderRadius(18)
       }
-    }.width(this.previewWidth).height(this.previewHeight).backgroundColor('#F1EEE5').borderRadius(24).clip(true)
+    }.width(this.previewWidth).height(this.previewHeight).backgroundColor('#F1EEE5').clip(true)
       .id('viewfinder')
       .gesture(PanGesture({ direction: PanDirection.All }).onActionStart(() => {
         this.dragRatio = this.vm.ratio; this.dragX = this.vm.pipX; this.dragY = this.vm.pipY;
@@ -112,7 +116,10 @@ export struct CameraScreen {
         if (this.vm.layout === 2 || this.vm.layout === 3) {
           this.vm.movePip(this.dragX + event.offsetX / this.previewWidth, this.dragY + event.offsetY / this.previewHeight);
         } else {
-          const delta = this.vm.layout === 1 ? event.offsetX / this.previewWidth : event.offsetY / this.previewHeight;
+          const dx: number = event.offsetX / this.previewWidth;
+          const dy: number = event.offsetY / this.previewHeight;
+          const delta: number = this.vm.layout === 1 ? dx : this.vm.layout === 4 ? (dy - dx) / 2 :
+            this.vm.layout === 5 ? (dx + dy) / 2 : dy;
           this.vm.setRatio(this.dragRatio + delta);
         }
       }))
@@ -130,7 +137,7 @@ export struct CameraScreen {
               Text(this.vm.menu === 'layout' ? '选择构图' : this.vm.menu === 'save' ? '保存方式' : this.vm.menu === 'aspect' ? '画面比例' : '画质')
                 .fontSize(22).fontWeight(FontWeight.Medium).fontColor('#302E27')
               Text(this.vm.menu === 'layout' ? '让你和眼前，各有一席' : this.vm.menu === 'save' ? '按成片用途选择' :
-                this.vm.menu === 'aspect' ? (this.vm.saveMode === 'separate' ? '仅用于合并画面，分轨保留原始比例' : '选择合并画面的输出比例') :
+                this.vm.menu === 'aspect' ? (!this.vm.photoMode && this.vm.saveMode === 'separate' ? '分轨视频保留原始比例，照片按构图区裁切' : '预览与照片使用相同画幅') :
                 (this.vm.photoMode ? '照片从双路预览取帧，受设备能力限制' : '仅可选择当前双摄组合支持的画质'))
                 .fontSize(12).fontColor('#716C60').lineHeight(18)
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
@@ -159,12 +166,12 @@ export struct CameraScreen {
                 }, (mode: number) => mode.toString())
               }.width('100%')
             }, (row: number[]) => row[0].toString())
-            Text(this.vm.saveMode === 'separate' ? '当前为分轨保存：构图仅影响预览，文件保留前后原始画面' : '拍摄时可拖动分割线或小窗，微调构图')
+            Text(this.vm.saveMode === 'separate' ? (this.vm.photoMode ? '分轨照片保留各自构图区的裁切，去除分割遮罩与边框' : '分轨视频保留原始素材，构图仅影响预览') : '拍摄时可拖动分割线或小窗，微调构图')
               .fontSize(12).fontColor('#716C60').lineHeight(19).width('100%').padding({ top: 6 })
           } else if (this.vm.menu === 'save') {
             CameraOption({ label: '合并保存', detail: '一份同框成片，保留构图、边框与镜像', selected: this.vm.saveMode === 'merged',
               optionId: 'save_merged', action: () => { this.vm.changeSaveMode('merged'); this.vm.menu = ''; } })
-            CameraOption({ label: '分轨保存', detail: '前后各一份原始素材，不应用画幅裁切与边框', selected: this.vm.saveMode === 'separate',
+            CameraOption({ label: '分轨保存', detail: this.vm.photoMode ? '前后各一张，按构图区裁切，不加遮罩与边框' : '前后各一份原始视频，不应用构图裁切与边框', selected: this.vm.saveMode === 'separate',
               available: this.vm.photoMode || this.vm.canSeparate, optionId: 'save_separate', action: () => { this.vm.changeSaveMode('separate'); this.vm.menu = ''; } })
             if (!this.vm.photoMode) {
               Text(this.vm.canSeparate ? '分轨视频仅前摄文件包含录音' : '当前设备未提供可用的分轨录像能力')
@@ -211,7 +218,7 @@ export struct CameraScreen {
             this.areaWidth = Math.max(100, Number(area.width) - 32);
             this.areaHeight = Math.max(100, Number(area.height));
           })
-        Text(!this.vm.photoMode && this.vm.saveMode === 'separate' && !this.vm.canSeparate ? '当前设备不支持分轨录像，请选择合并保存' : this.vm.message || (this.vm.saveMode === 'separate' ? '分轨保存 · 前后各一份原始素材' :
+        Text(!this.vm.photoMode && this.vm.saveMode === 'separate' && !this.vm.canSeparate ? '当前设备不支持分轨录像，请选择合并保存' : this.vm.message || (this.vm.saveMode === 'separate' ? (this.vm.photoMode ? '分轨照片 · 按构图区分别保存' : '分轨视频 · 前后各一份原始素材') :
           this.vm.available ? (this.vm.photoMode ? '双路预览取帧 · 画质受预览能力限制' : '拖动分割线或小窗，调整构图') : '记录眼前，也记录你'))
           .fontSize(12).fontColor('#716C60').maxLines(2).textAlign(TextAlign.Center).constraintSize({ minHeight: 38 })
           .padding({ left: 20, right: 20, top: 7, bottom: 7 }).id('camera_message')
