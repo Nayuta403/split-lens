@@ -1,5 +1,21 @@
 # 当前交接
 
+updated: 2026-11-06
+
+当前版本 **1.2.0 / 1002000**，应用源码提交 `1bcdfba4f139811e844271abaa06bf392822c920`，分支`codex/replica`，无远端/未推送。用户提供Excel真机问题报告，共20条；补充决策为先改可确认项，机型与系统稍后提供。
+
+- [逐条处理与验收](testing/field-fixes-20261106.md)、[实现记录](development/field-fixes-20261106.md)、[工作项004](../work-items/004-field-report.md)。原始报告、截图与本轮证据保存在`artifacts/verification/bugfix-20261105/`，原微信文件未修改。
+- 已改：显示Surface与导出画布尺寸分离、生产者旋转固定0/手动方向一次、PIP及斜分边界、直角取景、分轨照片按构图区裁切、变焦文字/新会话1×、录像启停与错误隔离/预览恢复、即时单次导航、默认预设命名去重。
+- 构建/3组逻辑测试/16步UI通过；GPU22/24通过。NV12 allocator拒绝、OES输入全黑、H.264缺失保留为未通过/未运行，不可写“全部真机问题解决”。页面lint0/0，全ets历史Native Promise诊断22项仍在。
+- [当前HAP](../artifacts/delivery/SplitLens-1.2.0-unsigned.hap)，2,986,077 bytes，SHA256 `4731e6524da820f28a7057e00d0f799b8ab08c370e26e4e37a29c3adda4b02d7`；[清单](../artifacts/delivery/manifest-1.2.0.json)。未签名debug，SelfTestAbility非导出。已保留数据覆盖安装到HelloHarmonyPhone API26。
+- 正常相机页未注入测试图。GPU/media自测使用独立非导出入口和明确测试素材，未改用户作品。用户`.DS_Store`未纳入提交。没有持续录屏/测试进程。
+
+下一步：拿到原测试机型/系统与调试连接后，沿用002真机验收，重点复测A2/A3/A4/A15/A16/A20/A21。A16合并录像的原机具体根因仍未知，不能只以自动恢复预览代替录像成功。
+
+---
+
+## 2026-10-25 历史交接
+
 updated: 2026-10-25
 
 当前版本 1.1.0 / 1001000，分支 `codex/replica`，独立本地 Git，无远端/未推送。用户本轮要求评估现有 UI、交互与视觉并优化一个版本，工作项 003 已完成。

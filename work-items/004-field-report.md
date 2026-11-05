@@ -1,7 +1,9 @@
 # 004 · 真机功能报告修复
 
-updated: 2026-11-05
-status: in_progress
+updated: 2026-11-06
+status: implementation_complete_pending_device
+
+已交付1.2.0代码修复版，源码`1bcdfba`。[逐项结果与两项未通过GPU检查](../docs/testing/field-fixes-20261106.md)、[实现记录](../docs/development/field-fixes-20261106.md)、[HAP](../artifacts/delivery/SplitLens-1.2.0-unsigned.hap)。用户补充“不确定机型，先改能改的，稍后回复机型”；真机依赖移交002，录像与实际外部纹理链未宣称通过。
 
 用户授权：读取微信目录《双景相机功能问题报告.xlsx》，修复全部问题并交付新版本。原文件不修改；本地只读副本、单元格提取和 18 张原图在 `artifacts/verification/bugfix-20261105/source/`。SHA256 `2991f9333433b51ba839052f630190d83bd6f624dac8c9b4cb9ab686056b8e26`。
 
@@ -29,4 +31,4 @@ status: in_progress
 - [CameraKit录像启动/停止顺序](https://developer.huawei.com/consumer/cn/doc/doccenter-capabilities/camera-recording)
 - 本机SDK26 `@ohos.multimedia.camera.d.ts`：PreviewOutput.setPreviewRotation/getPreviewRotation（API12）、cameraOrientation；应用锁定竖屏。
 
-下一步：实现、构建、GPU离屏与逻辑回归、模拟器交互走查、新包和逐项结果。实机拍摄/编码未测项单独保留，不标为通过。
+下一步：等待原机型/系统信息，完成报告相关真实摄影与录像复测。代码、构建、逻辑回归、界面走查、新包和逐项记录已完成；实机拍摄/编码未测项单独保留，不标为通过。
