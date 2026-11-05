@@ -24,7 +24,7 @@
 
 updated: 2026-11-06
 
-- 项目根：`/Users/nayuta/workspace/ai/Paths/02-personal/harm/apps/split-lens`。独立本地 Git，无远端，不推送。
+- 项目根：`/Users/nayuta/workspace/ai/Paths/02-personal/harm/apps/split-lens`。独立 Git，2026-11-06 经用户授权上传至 [Nayuta403/split-lens](https://github.com/Nayuta403/split-lens) 私有仓库，默认分支 `codex/replica`。
 - bundle：`com.nayuta.splitlens`；模块：`entry`；ArkTS/ArkUI + C++ EGL。
 - 范围：复刻胡一分屏相机的原生拍摄、构图与保存体验。2026-09-10 用户在了解同类与能力限制后明确授权完整实现，不支持的系统/设备提示不可用。
 - 兼容：以 API17 为安装下限，API18 双摄功能运行时检测；编译 SDK26。HarmonyOS4/Android APK 不在原生HAP兼容范围。
@@ -34,3 +34,4 @@ updated: 2026-11-06
 - 设备：HelloHarmonyPhone / API26模拟器已安装并启动；无已连接真机。相机、NV12和视频编码限制详见验收。
 - 交付：[当前HAP](artifacts/delivery/SplitLens-1.2.0-unsigned.hap)、[历史1.0说明书](artifacts/device-qa/20260910-delivery/index.html)、[运行脚本](scripts/run.sh)。
 - 后续硬件验收：[002](work-items/002-physical-camera-validation.md)。
+- 远端交付：[v1.2.0 测试版 HAP 与清单](https://github.com/Nayuta403/split-lens/releases/tag/v1.2.0)，标签精确指向应用源码提交 `1bcdfba`。HAP、修复清单与项目地址已按用户要求发送飞书“开鸿”群。

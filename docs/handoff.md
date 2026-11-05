@@ -2,7 +2,11 @@
 
 updated: 2026-11-06
 
-当前版本 **1.2.0 / 1002000**，应用源码提交 `1bcdfba4f139811e844271abaa06bf392822c920`，分支`codex/replica`，无远端/未推送。用户提供Excel真机问题报告，共20条；补充决策为先改可确认项，机型与系统稍后提供。
+当前版本 **1.2.0 / 1002000**，应用源码提交 `1bcdfba4f139811e844271abaa06bf392822c920`，分支`codex/replica`。用户提供Excel真机问题报告，共20条；补充决策为先改可确认项，机型与系统稍后提供。
+
+2026-11-06 经用户明确授权，将完整已跟踪源码、文档与提交历史推送到 [Nayuta403/split-lens](https://github.com/Nayuta403/split-lens) 私有仓库，`origin` 已配置。已发布 [v1.2.0 预发布测试版](https://github.com/Nayuta403/split-lens/releases/tag/v1.2.0)，标签指向上述应用源码提交，包含 HAP 与 manifest；GitHub 返回的 HAP 大小及 SHA256 与本地一致。未上传本机配置、构建缓存、原始微信报告或 artifacts 运行证据。
+
+同日 00:28–00:32，已通过飞书客户端以用户身份向“开鸿”群发送 HAP、8 项修复清单/真机未测项、GitHub 项目与 Release 链接，发送后在群内确认可见。飞书 CLI 读取系统钥匙串失败，故使用客户端；没有修改钥匙串保护。仓库仍为私有，群成员需要仓库权限才能访问源码，HAP 可直接从群文件获取。
 
 - [逐条处理与验收](testing/field-fixes-20261106.md)、[实现记录](development/field-fixes-20261106.md)、[工作项004](../work-items/004-field-report.md)。原始报告、截图与本轮证据保存在`artifacts/verification/bugfix-20261105/`，原微信文件未修改。
 - 已改：显示Surface与导出画布尺寸分离、生产者旋转固定0/手动方向一次、PIP及斜分边界、直角取景、分轨照片按构图区裁切、变焦文字/新会话1×、录像启停与错误隔离/预览恢复、即时单次导航、默认预设命名去重。

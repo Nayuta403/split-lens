@@ -2,12 +2,14 @@
 
 原生 HarmonyOS 分屏相机。白底黄色控件，前后双摄、六种构图、预览取帧照片、合并/分轨视频、本地作品、系统相册另存与预设。
 
+当前版本为 **1.2.0 功能报告修复测试版**：[下载 HAP 与校验清单](https://github.com/Nayuta403/split-lens/releases/tag/v1.2.0) · [修复说明](docs/development/release-1.2.0.md) · [逐项测试结果](docs/testing/field-fixes-20261106.md)。HAP 未签名，真实双摄、镜头与录像仍待原测试手机复测。
+
 使用前检查系统和设备开放的双摄组合；不支持时显示不可用并禁用快门。API17为安装下限，双摄API18起；画质按实际能力提供720P/1080P/4K。照片是预览取帧，不是双路原生同时曝光。
 
 ## 构建与运行
 
 ```sh
-./scripts/build.sh
+harmony build --modules entry --build-mode debug
 harmony device list --format json
 ./scripts/run.sh HelloHarmonyPhone
 ```
@@ -24,7 +26,9 @@ harmony device list --format json
 
 此命令只启动已存在实例，不创建或下载，不清空数据。
 
-构建产物位于`entry/build/default/outputs/default/entry-default-unsigned.hap`。模拟器支持未签名调试包；真机须连接目标设备并配置对应调试签名。项目未设置远端或发布到商店。
+构建产物位于`entry/build/default/outputs/default/entry-default-unsigned.hap`。模拟器支持未签名调试包；真机须连接目标设备并配置对应调试签名。项目托管在 [Nayuta403/split-lens](https://github.com/Nayuta403/split-lens) 私有仓库，默认分支为 `codex/replica`，尚未发布到商店。
+
+克隆后需先安装配套的 DevEco Studio/SDK 与 DevEco CLI，也可直接用 DevEco Studio 打开工程。`scripts/build.sh` 额外调用作者工作区的共享 lint 脚本；独立克隆时使用上面的原生构建命令。历史文档中的 `artifacts/` 证据保留在作者本机，未纳入源码仓库；当前交付包通过 Release 下载。
 
 ## 验证与记录
 
